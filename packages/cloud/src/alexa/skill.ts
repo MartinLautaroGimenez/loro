@@ -41,7 +41,14 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
         return speakAndClose({ text: NOT_PAIRED_TEXT });
       }
       const rows = await messages.takeForSpeaker(speakerId, deviceId);
-      log.add("alexa.launch", { device: tag, locale, delivered: rows.length, pairedNow: pairedNow ?? null });
+      log.add("alexa.launch", {
+        device: tag,
+        locale,
+        delivered: rows.length,
+        pairedNow: pairedNow ?? null,
+        // Demora total desde que se creó el mensaje hasta que Alexa abrió la skill.
+        sinceCreatedMs: rows[0] ? Date.now() - +rows[0].created_at : null,
+      });
       if (rows.length === 0) {
         return speakAndClose({ text: pairedNow ? "Listo, este dispositivo quedó asociado." : NO_MESSAGE_TEXT });
       }
