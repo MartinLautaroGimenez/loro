@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { buildApp } from "./app.ts";
 import { migrate } from "./db/migrate.ts";
 import { createPool } from "./db/pool.ts";
+import { createGemini } from "./alexa/gemini.ts";
 
 function required(name: string, min = 16): string {
   const v = process.env[name];
@@ -18,11 +19,22 @@ await migrate(db, (m) => console.log(JSON.stringify({ kind: "migrate", message: 
 
 if (!process.env.ADMIN_PASSWORD_HASH) console.warn(JSON.stringify({ kind: "warn", message: "ADMIN_PASSWORD_HASH no está configurado: el panel no permite iniciar sesión" }));
 
+const gemini = process.env.GEMINI_API_KEY
+  ? createGemini({
+      apiKey: process.env.GEMINI_API_KEY,
+      model: process.env.GEMINI_MODEL || undefined,
+      thinkingLevel: process.env.GEMINI_THINKING_LEVEL || undefined,
+      timeoutMs: process.env.GEMINI_TIMEOUT_MS ? Number(process.env.GEMINI_TIMEOUT_MS) : undefined,
+    })
+  : undefined;
+console.log(JSON.stringify({ kind: "gemini", enabled: !!gemini, model: gemini ? process.env.GEMINI_MODEL || "gemini-helium" : null }));
+
 const here = dirname(fileURLToPath(import.meta.url));
 const { app } = buildApp({
   db,
   bridgeToken: required("BRIDGE_TOKEN"),
   skillId: required("ALEXA_SKILL_ID"),
+  gemini,
   adminPasswordHash: process.env.ADMIN_PASSWORD_HASH,
   panelDir: process.env.PANEL_DIR ?? resolve(here, "../../panel/dist"),
   secureCookies: process.env.INSECURE_COOKIES !== "1",

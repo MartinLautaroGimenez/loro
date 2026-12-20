@@ -4,12 +4,15 @@
  *    Si alguno es una pregunta de un Flow, deja la sesión abierta.
  *  - AMAZON.YesIntent / AMAZON.NoIntent: respuesta a la pregunta.
  *  - SessionEndedRequest con pregunta abierta: rama "sin respuesta".
+ *  - Preguntas libres (si hay GEMINI_API_KEY): intents con un slot AMAZON.SearchQuery
+ *    "consulta"; se responden con Gemini y la sesión sigue abierta.
  *  - AMAZON.StopIntent / CancelIntent y el resto: cierran.
  */
 import type { EventLog } from "../eventlog.ts";
 import type { Messages } from "../services/messages.ts";
 import type { AlexaEnvelope } from "./verify.ts";
 import { emptyResponse, speak, speakAndClose, buildSsml } from "./response.ts";
+import { GeminiError, type Asker, type Turn } from "./gemini.ts";
 
 export const NO_MESSAGE_TEXT = "No hay mensajes.";
 const NOT_PAIRED_TEXT = "Este dispositivo todavía no está asociado a ningún parlante de Loro.";
@@ -23,9 +26,37 @@ export interface AnswerSink {
 interface QuestionSession {
   loroRunId?: string;
   loroNodeId?: string;
+  /** Modo conversación con Gemini: últimas preguntas y respuestas. */
+  loroChat?: Turn[];
 }
 
-export function createSkillHandler(messages: Messages, flows: AnswerSink, log: EventLog) {
+/**
+ * Intents de pregunta libre y la palabra con la que empiezan sus frases de ejemplo.
+ * AMAZON.SearchQuery exige una frase fija antes del slot; esa palabra no llega en
+ * el slot, así que se vuelve a anteponer ("por qué" + "el cielo es azul").
+ */
+export const ASK_INTENTS: Record<string, string> = {
+  PreguntaIntent: "",
+  PorQueIntent: "por qué",
+  QueIntent: "qué",
+  QuienIntent: "quién",
+  ComoIntent: "cómo",
+  CualIntent: "cuál",
+  CuandoIntent: "cuándo",
+  DondeIntent: "dónde",
+  CuantoIntent: "cuánto",
+};
+export const ASK_SLOT = "consulta";
+const MAX_HISTORY = 3;
+
+export const GREETING = "Hola. ¿Qué querés saber?";
+const REPROMPT = "Preguntame lo que quieras, o decí listo para terminar.";
+const FOLLOW_UP = "¿Algo más?";
+
+export function createSkillHandler(messages: Messages, flows: AnswerSink, log: EventLog, gemini?: Asker) {
+  const chat = (history: Turn[]) => ({ loroChat: history.slice(-MAX_HISTORY) });
+  const listen = (text: string, history: Turn[] = []) => speak([{ text }], { keepOpen: true, reprompt: [{ text: REPROMPT }], session: chat(history) });
+
   return async function handle(env: AlexaEnvelope & { session?: { attributes?: QuestionSession } }) {
     const type = env.request?.type;
     const deviceId = env.context?.System?.device?.deviceId;
@@ -38,7 +69,8 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
       const { speakerId, pairedNow } = await messages.resolveSpeaker(deviceId, locale);
       if (!speakerId) {
         log.add("alexa.launch", { device: tag, locale, delivered: 0, paired: false });
-        return speakAndClose({ text: NOT_PAIRED_TEXT });
+        // Las preguntas a Gemini no necesitan un parlante asociado.
+        return gemini ? listen(GREETING) : speakAndClose({ text: NOT_PAIRED_TEXT });
       }
       const rows = await messages.takeForSpeaker(speakerId, deviceId);
       log.add("alexa.launch", {
@@ -50,7 +82,8 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
         sinceCreatedMs: rows[0] ? Date.now() - +rows[0].created_at : null,
       });
       if (rows.length === 0) {
-        return speakAndClose({ text: pairedNow ? "Listo, este dispositivo quedó asociado." : NO_MESSAGE_TEXT });
+        if (pairedNow) return speakAndClose({ text: "Listo, este dispositivo quedó asociado." });
+        return gemini ? listen(GREETING) : speakAndClose({ text: NO_MESSAGE_TEXT });
       }
       await flows.noteDelivered(rows, deviceId);
       // Las preguntas van al final; solo una puede quedar abierta.
@@ -83,7 +116,39 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
         // Cualquier otra cosa durante una pregunta cuenta como "sin respuesta".
         await flows.answer(attrs.loroRunId, attrs.loroNodeId, "sin_respuesta");
       }
+      const history = Array.isArray(attrs.loroChat) ? attrs.loroChat.filter((t) => typeof t?.q === "string" && typeof t?.a === "string") : [];
+
+      if (gemini && intent && intent in ASK_INTENTS) {
+        const value = env.request?.intent?.slots?.[ASK_SLOT]?.value?.trim() ?? "";
+        if (!value) return listen("No escuché la pregunta. ¿Qué querés saber?", history);
+        const question = `${ASK_INTENTS[intent]} ${value}`.trim();
+        const started = Date.now();
+        try {
+          const answer = await gemini.ask(question, history);
+          log.add("alexa.ask", { device: tag, ok: true, ms: Date.now() - started, chars: answer.length });
+          return speak([{ text: answer }, { text: FOLLOW_UP }], {
+            keepOpen: true,
+            reprompt: [{ text: REPROMPT }],
+            session: chat([...history, { q: question, a: answer.slice(0, 600) }]),
+          });
+        } catch (e) {
+          const kind = e instanceof GeminiError ? e.kind : "error";
+          log.add("alexa.ask", { device: tag, ok: false, ms: Date.now() - started, error: kind, detail: (e as Error).message.slice(0, 120) }, "warn");
+          const text = kind === "timeout" ? "Gemini tardó demasiado en responder. Probá de nuevo." : "No pude consultar a Gemini en este momento. Probá de nuevo en un rato.";
+          return listen(text, history);
+        }
+      }
+      if (gemini && (intent === "AMAZON.HelpIntent")) {
+        return listen("Podés preguntarme cosas como: qué es la fotosíntesis, o por qué el cielo es azul. Para terminar, decí listo.", history);
+      }
+      if (gemini && intent === "AMAZON.FallbackIntent") {
+        return listen("No entendí. Probá empezando con qué, cómo, por qué o quiero saber.", history);
+      }
+      if (gemini && intent === "AMAZON.YesIntent" && !attrs.loroRunId) return listen("Dale, ¿qué querés saber?", history);
       log.add("alexa.intent", { device: tag, intent });
+      if (intent === "AMAZON.StopIntent" || intent === "AMAZON.CancelIntent" || intent === "AMAZON.NoIntent") {
+        return history.length ? speakAndClose({ text: "Chau." }) : emptyResponse();
+      }
       return emptyResponse();
     }
 

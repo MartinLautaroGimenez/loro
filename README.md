@@ -228,6 +228,31 @@ account linking (no hace falta: el `deviceId` alcanza para saber qué Echo es).
 Prueba: "**Alexa, abre mi loro**" → tiene que decir "Este dispositivo todavía
 no está asociado…" o "No hay mensajes." y cerrarse.
 
+### Preguntas libres con Gemini (opcional)
+
+Con `GEMINI_API_KEY` cargada, "mi loro" también responde preguntas usando la
+API de Gemini de Google (no usa AWS). Alexa lee la respuesta con su propia voz.
+Alexa no deriva sola a otra skill las preguntas que no sabe responder: tenés que
+nombrar la skill.
+
+1. aistudio.google.com → **Get API key** → **Create API key**. No la pegues en
+   ningún chat.
+2. Railway → servicio `loro` → **Variables** → **New Variable**:
+   `GEMINI_API_KEY` = la clave. Opcionales: `GEMINI_MODEL` (por defecto
+   `gemini-helium`), `GEMINI_THINKING_LEVEL` (`minimal`) y `GEMINI_TIMEOUT_MS`
+   (`6500`).
+3. Consola de Alexa → tu skill → **Build** → **Interaction Model** →
+   **JSON Editor**. Reemplazá todo por el contenido de
+   [`docs/alexa-modelo-interaccion.json`](docs/alexa-modelo-interaccion.json),
+   después tocá **Save** y **Build skill**.
+4. Probá: "**Alexa, abre mi loro**" → "Hola. ¿Qué querés saber?" →
+   "**por qué el cielo es azul**". También en una sola frase:
+   "**Alexa, pregúntale a mi loro quién inventó el teléfono**".
+
+Mientras Gemini está activo, abrir la skill sin mensajes pendientes saluda y deja
+el micrófono abierto en vez de cerrarse. El registro guarda `alexa.ask` con
+la latencia (`ms`), pero no guarda la pregunta ni la respuesta.
+
 ## 4. Speakers y rutinas
 
 En el panel → **Speakers** → **Nuevo speaker** (por ejemplo `Cocina`, slug `cocina`).

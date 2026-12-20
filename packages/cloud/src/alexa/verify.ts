@@ -107,8 +107,14 @@ export interface AlexaEnvelope {
       user?: { userId?: string };
     };
   };
-  session?: { application?: { applicationId?: string }; attributes?: Record<string, string | undefined> };
-  request?: { type?: string; requestId?: string; timestamp?: string; locale?: string; intent?: { name?: string } };
+  session?: { application?: { applicationId?: string }; attributes?: Record<string, unknown> };
+  request?: {
+    type?: string;
+    requestId?: string;
+    timestamp?: string;
+    locale?: string;
+    intent?: { name?: string; slots?: Record<string, { name?: string; value?: string }> };
+  };
 }
 
 /** Verificador con caché de certificados por URL (se re-valida la vigencia en cada uso). */

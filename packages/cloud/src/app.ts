@@ -25,6 +25,7 @@ import { Registry } from "./services/registry.ts";
 import { FlowEngine } from "./flows/engine.ts";
 import { AlexaVerifyError, createAlexaVerifier, type VerifyOptions } from "./alexa/verify.ts";
 import { createSkillHandler } from "./alexa/skill.ts";
+import type { Asker } from "./alexa/gemini.ts";
 import { registerV1 } from "./api/v1.ts";
 import { registerAdmin } from "./api/admin.ts";
 import type { Ctx } from "./context.ts";
@@ -33,6 +34,8 @@ export interface AppConfig {
   db: Db;
   bridgeToken: string;
   skillId: string;
+  /** Preguntas libres en la skill. Sin esto, la skill solo entrega mensajes. */
+  gemini?: Asker;
   adminPasswordHash?: string;
   panelDir?: string;
   secureCookies?: boolean;
@@ -53,7 +56,7 @@ export function buildApp(cfg: AppConfig) {
   const flows = new FlowEngine(cfg.db, messages, bridge, registry, log, { pollMs: cfg.flowPollMs ?? 500 });
   const ctx: Ctx = { db: cfg.db, log, bridge, registry, messages, flows };
   const verifyAlexa = createAlexaVerifier({ skillId: cfg.skillId, ...cfg.verify });
-  const skill = createSkillHandler(messages, flows, log);
+  const skill = createSkillHandler(messages, flows, log, cfg.gemini);
 
   app.register(fastifyCookie);
 
