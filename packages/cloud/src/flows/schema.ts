@@ -10,6 +10,10 @@
  */
 import { z } from "zod";
 import { Slug, Voice } from "../services/registry.ts";
+import { SOUNDS } from "@loro/protocol/sounds";
+
+/** Sonido de la biblioteca de Alexa: solo ids del catálogo. */
+export const SoundId = z.string().refine((id) => SOUNDS.has(id), { message: "sonido desconocido" });
 
 export const MAX_NODES = 100;
 export const MAX_STEPS = 200;
@@ -29,7 +33,14 @@ export const SpeechNode = z.object({
 export const AudioNode = z.object({
   ...base,
   type: z.literal("audio"),
-  data: z.object({ speaker: Slug, url: z.string().max(2000).regex(/^https:\/\//, "la URL de audio tiene que ser https") }),
+  data: z
+    .object({
+      speaker: Slug,
+      // Un MP3 propio por HTTPS o un sonido de la biblioteca de Alexa.
+      url: z.string().max(2000).regex(/^https:\/\//, "la URL de audio tiene que ser https").optional(),
+      sound: SoundId.optional(),
+    })
+    .refine((d) => !!d.url !== !!d.sound, { message: "elegí un sonido de la biblioteca o una URL de audio (uno de los dos)" }),
 });
 export const RoutineTriggerNode = z.object({ ...base, type: z.literal("routine_trigger"), data: z.object({ trigger: Slug }) });
 export const WaitNode = z.object({ ...base, type: z.literal("wait"), data: z.object({ seconds: z.number().min(0.1).max(3600) }) });

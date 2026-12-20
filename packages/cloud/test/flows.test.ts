@@ -85,6 +85,24 @@ describe("motor de flows", () => {
     expect((await env!.db.query("SELECT count(*)::int AS n FROM flow_runs")).rows[0].n).toBe(1);
   });
 
+  it("Audio con sonido de la biblioteca de Alexa", async () => {
+    await setup("t_flow_sound");
+    const def = {
+      version: 1,
+      nodes: [n("s", "start"), n("a", "audio", { speaker: "puerta", sound: "home/amzn_sfx_doorbell_01" }), n("v", "speech", { speaker: "puerta", text: "Hola" })],
+      edges: [e("s", "a"), e("a", "v")],
+    };
+    await saveFlow("son", def);
+    const both = { ...def, nodes: [def.nodes[0], n("a", "audio", { speaker: "puerta", sound: "home/amzn_sfx_doorbell_01", url: "https://x.test/a.mp3" }), def.nodes[2]] };
+    expect((await env!.admin("PUT", "/admin/api/flows/son", { name: "x", definition: both })).status).toBe(422);
+    const unknown = { ...def, nodes: [def.nodes[0], n("a", "audio", { speaker: "puerta", sound: "nada/x" }), def.nodes[2]] };
+    expect((await env!.admin("PUT", "/admin/api/flows/son", { name: "x", definition: unknown })).status).toBe(422);
+    const tok = await env!.token(["flow:son"]);
+    const r = await env!.api(tok, "POST", "/v1/flow", { flow: "son" });
+    await waitStatus(r.json.runId, "done");
+    expect(ssmlOf(await env!.launch("amzn1.ask.device.P"))).toBe('<speak><audio src="soundbank://soundlibrary/home/amzn_sfx_doorbell_01"/> Hola</speak>');
+  });
+
   it("variables, Set Variable, Condition y Wait", async () => {
     await setup("t_flow_vars");
     await saveFlow("vars", {

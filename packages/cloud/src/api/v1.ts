@@ -8,16 +8,20 @@ import type { RateLimiter } from "../http/ratelimit.ts";
 import type { Ctx } from "../context.ts";
 import { Slug, Voice, speakerEndpoint, triggerEndpoint } from "../services/registry.ts";
 import { RunVariables } from "../flows/engine.ts";
+import { SoundId } from "../flows/schema.ts";
+import { soundbankUrl } from "@loro/protocol/sounds";
 
 const AnnounceBody = z
   .object({
     speaker: Slug,
     text: z.string().trim().min(1).max(2000).optional(),
     audioUrl: z.url({ protocol: /^https$/ }).max(2000).optional(),
+    sound: SoundId.optional(),
     voice: Voice.optional(),
   })
   .strict()
-  .refine((b) => b.text || b.audioUrl, { message: "text o audioUrl es obligatorio" });
+  .refine((b) => b.text || b.audioUrl || b.sound, { message: "text, audioUrl o sound es obligatorio" })
+  .refine((b) => !(b.audioUrl && b.sound), { message: "usá audioUrl o sound, no los dos" });
 const TriggerBody = z.object({ trigger: Slug }).strict();
 const FlowBody = z.object({ flow: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/), variables: RunVariables.optional() }).strict();
 
@@ -55,6 +59,7 @@ export function registerV1(app: FastifyInstance, ctx: Ctx, limits: { perToken: R
     need(req, `announce:${b.speaker}`);
     return idempotent(ctx.db, req, reply, req.apiToken!.id, async () => {
       const r = await ctx.messages.announce(b.speaker, [
+        ...(b.sound ? [{ audioUrl: soundbankUrl(b.sound) }] : []),
         ...(b.audioUrl ? [{ audioUrl: b.audioUrl }] : []),
         ...(b.text ? [{ text: b.text, voice: b.voice }] : []),
       ]);

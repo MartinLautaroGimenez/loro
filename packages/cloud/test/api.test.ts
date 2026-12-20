@@ -71,6 +71,19 @@ describe("API v1", () => {
     expect(JSON.stringify(list.json)).not.toContain(created.json.token);
   });
 
+  it("sonidos de la biblioteca de Alexa (solo del catálogo)", async () => {
+    env = await startEnv("t_api_sound");
+    await withSpeakers(env, "cocina");
+    const tok = await env.token(["*"]);
+    const ok = await env.api(tok, "POST", "/v1/announce", { speaker: "cocina", sound: "home/amzn_sfx_doorbell_chime_01", text: "Hola" });
+    expect(ok.status).toBe(202);
+    expect(ssmlOf(await env.launch("amzn1.ask.device.A"))).toBe(
+      '<speak><audio src="soundbank://soundlibrary/home/amzn_sfx_doorbell_chime_01"/> Hola</speak>',
+    );
+    expect((await env.api(tok, "POST", "/v1/announce", { speaker: "cocina", sound: "../../x" })).status).toBe(400);
+    expect((await env.api(tok, "POST", "/v1/announce", { speaker: "cocina", sound: "home/amzn_sfx_doorbell_01", audioUrl: "https://x.test/a.mp3" })).status).toBe(400);
+  });
+
   it("valida entradas con errores JSON claros", async () => {
     env = await startEnv("t_api_valid");
     const tok = await env.token(["*"]);

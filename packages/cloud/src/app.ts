@@ -75,7 +75,7 @@ export function buildApp(cfg: AppConfig) {
       reply.header("x-frame-options", "DENY");
       reply.header(
         "content-security-policy",
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' https://d3qhmae9zx9eb.cloudfront.net; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       );
     }
     return payload;

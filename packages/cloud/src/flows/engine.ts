@@ -22,6 +22,7 @@ import type { Answer } from "../alexa/skill.ts";
 import { MAX_STEPS, references, validateFlow, type FlowNode, type Graph } from "./schema.ts";
 import { render, type Vars } from "./template.ts";
 import { safeFetch } from "./safefetch.ts";
+import { soundbankUrl } from "@loro/protocol/sounds";
 
 export const RunVariables = z
   .record(z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,40}$/), z.union([z.string().max(1000), z.number(), z.boolean(), z.null()]))
@@ -377,7 +378,7 @@ export class FlowEngine {
         const ids: string[] = [];
         let cur: FlowNode | undefined = node;
         while (cur && (cur.type === "speech" || cur.type === "audio") && cur.data.speaker === speaker) {
-          parts.push(cur.type === "speech" ? { text: render(cur.data.text, vars, globals), voice: cur.data.voice } : { audioUrl: cur.data.url });
+          parts.push(cur.type === "speech" ? { text: render(cur.data.text, vars, globals), voice: cur.data.voice } : { audioUrl: cur.data.sound ? soundbankUrl(cur.data.sound) : cur.data.url! });
           ids.push(cur.id);
           const nxt = follow(cur.id);
           cur = nxt ? g.nodes.get(nxt) : undefined;

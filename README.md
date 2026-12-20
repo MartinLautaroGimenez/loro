@@ -274,6 +274,13 @@ Con audio antes del texto (MP3 por HTTPS, MPEG-2, 48 kbps, 16/22,05/24 kHz) y vo
 curl -s -X POST $LORO/v1/announce -H "Authorization: Bearer $LORO_TOKEN" -H "Content-Type: application/json" -d '{"speaker":"cocina","audioUrl":"https://ejemplo.com/campana.mp3","text":"Hola","voice":"Lupe"}'
 ```
 
+Con un sonido de la biblioteca de Alexa (sin alojar nada; la lista está en el
+panel, nodo Sonido, o en `packages/protocol/src/sounds.ts`):
+
+```bash
+curl -s -X POST $LORO/v1/announce -H "Authorization: Bearer $LORO_TOKEN" -H "Content-Type: application/json" -d '{"speaker":"cocina","sound":"home/amzn_sfx_doorbell_chime_01","text":"Hay una persona en la puerta"}'
+```
+
 Ejecutar una rutina:
 
 ```bash
@@ -324,7 +331,10 @@ Panel → **Flows** → **Nuevo flow**. Arrastrá nodos desde la paleta y conect
 salidas. **Validar** revisa el Flow; **Guardar** crea una versión nueva;
 **Probar** lo ejecuta y muestra el estado de cada nodo.
 
-- Speech y Audio consecutivos al mismo Speaker se juntan en **un solo anuncio**
+- Nodos: **Hablar**, **Sonido** (biblioteca oficial de Alexa con vista previa,
+  o un MP3 propio), **Preguntar**, **Rutina**, **Esperar**, **Condición**,
+  **Variable** y **Pedido web**.
+- Sonido y Hablar consecutivos en el mismo parlante se juntan en **un solo anuncio**
   (el timbre: campana + "Hay una persona en la puerta" en una sola activación).
 - Question deja la sesión abierta y sigue por `sí`, `no` o `sin_respuesta`.
 - Web Request bloquea IPs privadas, `localhost` y redirecciones hacia ellas.
