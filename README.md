@@ -239,8 +239,12 @@ nombrar la skill.
    ningún chat.
 2. Railway → servicio `loro` → **Variables** → **New Variable**:
    `GEMINI_API_KEY` = la clave. Opcionales: `GEMINI_MODEL` (por defecto
-   `gemini-helium`), `GEMINI_THINKING_LEVEL` (`minimal`) y `GEMINI_TIMEOUT_MS`
-   (`6500`).
+   `gemini-helium`), `GEMINI_THINKING_LEVEL` (`minimal`), `GEMINI_TIMEOUT_MS`
+   (`6500`) y `GEMINI_SEARCH=off` para no buscar en Google.
+
+La búsqueda en Google (para datos actuales) viene activada. Según Google, incluye
+5.000 búsquedas gratis por mes; pasado eso cuesta USD 14 cada 1.000, solo si tu
+proyecto tiene facturación activada.
 3. Consola de Alexa → tu skill → **Build** → **Interaction Model** →
    **JSON Editor**. Reemplazá todo por el contenido de
    [`docs/alexa-modelo-interaccion.json`](docs/alexa-modelo-interaccion.json),

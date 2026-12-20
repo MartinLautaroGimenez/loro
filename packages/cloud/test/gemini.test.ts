@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createGemini, extractText, forSpeech, GEMINI_URL, GeminiError, type Asker, type Turn } from "../src/alexa/gemini.ts";
 import { type Env, ssmlOf, startEnv } from "./harness.ts";
 
-const okBody = (text: string) => ({ steps: [{ type: "thought" }, { type: "model_output", content: [{ type: "text", text }] }] });
+const okBody = (text: string) => ({ steps: [{ type: "thought" }, { type: "google_search_call" }, { type: "google_search_result" }, { type: "model_output", content: [{ type: "text", text }] }] });
 
 describe("cliente de Gemini", () => {
   it("arma el pedido según la documentación y lee el texto", async () => {
@@ -24,6 +24,7 @@ describe("cliente de Gemini", () => {
     const body = JSON.parse(String(seen!.init.body));
     expect(body.model).toBe("gemini-helium");
     expect(body.store).toBe(false);
+    expect(body.tools).toEqual([{ type: "google_search" }]);
     expect(body.generation_config.thinking_level).toBe("minimal");
     expect(body.input).toContain("Pregunta nueva: cuál es la capital");
     expect(body.system_instruction).toContain("2026");
@@ -32,6 +33,9 @@ describe("cliente de Gemini", () => {
   it("errores: http, vacío y timeout", async () => {
     const http = createGemini({ apiKey: "k", fetchImpl: (async () => new Response("{}", { status: 429 })) as typeof fetch });
     await expect(http.ask("x")).rejects.toMatchObject({ kind: "http" });
+    let off: any;
+    await createGemini({ apiKey: "k", search: false, fetchImpl: (async (_u: string, i: RequestInit) => { off = JSON.parse(String(i.body)); return new Response(JSON.stringify(okBody("x"))); }) as typeof fetch }).ask("x");
+    expect(off.tools).toBeUndefined();
     const empty = createGemini({ apiKey: "k", fetchImpl: (async () => new Response(JSON.stringify({ steps: [] }))) as typeof fetch });
     await expect(empty.ask("x")).rejects.toMatchObject({ kind: "empty" });
     const slow = createGemini({

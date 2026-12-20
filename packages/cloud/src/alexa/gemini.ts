@@ -27,6 +27,8 @@ export interface GeminiOptions {
   apiKey: string;
   model?: string;
   thinkingLevel?: string;
+  /** Búsqueda de Google (grounding) para datos actuales. Por defecto, activada. */
+  search?: boolean;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
   now?: () => Date;
@@ -34,14 +36,16 @@ export interface GeminiOptions {
 
 const MAX_ANSWER_CHARS = 1200;
 
-function systemInstruction(now: Date): string {
+function systemInstruction(now: Date, search: boolean): string {
   const fecha = now.toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", dateStyle: "full", timeStyle: "short" });
   return [
     "Sos Loro, un asistente de voz en un parlante Echo de una casa en Argentina.",
     "Respondé en español, de forma cálida y directa, en una a tres oraciones cortas.",
     "Tu respuesta se lee en voz alta: no uses markdown, listas, emojis, tablas ni enlaces.",
     "Escribí los números y las unidades como se dicen en voz alta.",
-    "Si te piden algo en tiempo real que no podés saber (clima de hoy, resultados, noticias recientes), decilo en una oración.",
+    search
+      ? "Para datos actuales (programas de TV, resultados, noticias, clima) buscá en Google y respondé con lo que encuentres, sin leer enlaces ni nombres de páginas."
+      : "Si te piden algo en tiempo real que no podés saber (clima de hoy, resultados, noticias recientes), decilo en una oración.",
     `Fecha y hora actuales: ${fecha}.`,
   ].join(" ");
 }
@@ -83,6 +87,7 @@ export function createGemini(opts: GeminiOptions): Asker {
   const doFetch = opts.fetchImpl ?? fetch;
   const model = opts.model ?? "gemini-helium";
   const timeoutMs = opts.timeoutMs ?? 6500;
+  const search = opts.search ?? true;
   return {
     async ask(question, history = []) {
       let res: Response;
@@ -96,8 +101,9 @@ export function createGemini(opts: GeminiOptions): Asker {
           },
           body: JSON.stringify({
             model,
-            system_instruction: systemInstruction(opts.now?.() ?? new Date()),
+            system_instruction: systemInstruction(opts.now?.() ?? new Date(), search),
             input: buildInput(question, history),
+            ...(search ? { tools: [{ type: "google_search" }] } : {}),
             generation_config: { thinking_level: opts.thinkingLevel ?? "minimal", max_output_tokens: 400 },
             store: false,
           }),

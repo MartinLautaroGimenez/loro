@@ -24,10 +24,11 @@ const gemini = process.env.GEMINI_API_KEY
       apiKey: process.env.GEMINI_API_KEY,
       model: process.env.GEMINI_MODEL || undefined,
       thinkingLevel: process.env.GEMINI_THINKING_LEVEL || undefined,
+      search: process.env.GEMINI_SEARCH !== "off",
       timeoutMs: process.env.GEMINI_TIMEOUT_MS ? Number(process.env.GEMINI_TIMEOUT_MS) : undefined,
     })
   : undefined;
-console.log(JSON.stringify({ kind: "gemini", enabled: !!gemini, model: gemini ? process.env.GEMINI_MODEL || "gemini-helium" : null }));
+console.log(JSON.stringify({ kind: "gemini", enabled: !!gemini, model: gemini ? process.env.GEMINI_MODEL || "gemini-helium" : null, search: !!gemini && process.env.GEMINI_SEARCH !== "off" }));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { app } = buildApp({
