@@ -129,11 +129,27 @@
         },
         {
           "name": "AMAZON.NoIntent",
-          "samples": []
+          "samples": [
+            "no gracias",
+            "no nada más",
+            "no por ahora"
+          ]
         },
         {
           "name": "AMAZON.StopIntent",
-          "samples": []
+          "samples": [
+            "listo",
+            "nada más",
+            "nada más gracias",
+            "eso es todo",
+            "eso es todo gracias",
+            "gracias",
+            "muchas gracias",
+            "chau",
+            "adiós",
+            "terminar",
+            "ya está"
+          ]
         },
         {
           "name": "AMAZON.CancelIntent",
