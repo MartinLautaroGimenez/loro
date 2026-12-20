@@ -20,9 +20,9 @@ const bridge = await startBridge({
   contactPulseMs: Number(env("LORO_CONTACT_PULSE_MS", "1000")),
   contactRestValue: env("LORO_CONTACT_REST", "closed") === "closed",
   buttonPressMs: Number(env("LORO_BUTTON_PRESS_MS", "200")),
-});
+}, () => link.refresh());
 
-const link = new CloudLink({
+const link: CloudLink = new CloudLink({
   url: cloudUrl,
   token: env("LORO_BRIDGE_TOKEN"),
   endpoints: () => bridge.endpointIds(),

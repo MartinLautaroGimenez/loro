@@ -61,6 +61,22 @@ export class CloudLink {
     this.ws?.close(1000, "stop");
   }
 
+  /** Reenvía el estado (por ejemplo, al emparejarse con Alexa). */
+  refresh(): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.sendHello(this.ws);
+  }
+
+  private sendHello(ws: WebSocket): void {
+    ws.send(
+      JSON.stringify({
+        type: "hello",
+        protocol: PROTOCOL_VERSION,
+        endpoints: this.opts.endpoints(),
+        commissioned: this.opts.isCommissioned(),
+      }),
+    );
+  }
+
   private connect(): void {
     if (this.stopped) return;
     const ws = new WebSocket(this.opts.url, {
@@ -73,14 +89,7 @@ export class CloudLink {
       this.attempt = 0;
       this.log("link.open");
       this.armWatchdog(ws);
-      ws.send(
-        JSON.stringify({
-          type: "hello",
-          protocol: PROTOCOL_VERSION,
-          endpoints: this.opts.endpoints(),
-          commissioned: this.opts.isCommissioned(),
-        }),
-      );
+      this.sendHello(ws);
     });
     ws.on("ping", () => this.armWatchdog(ws));
     ws.on("message", (data) => void this.onMessage(ws, data.toString()));

@@ -78,7 +78,7 @@ interface Live {
   endpoint: Endpoint<any>;
 }
 
-export async function startBridge(pulse: PulseConfig): Promise<Bridge> {
+export async function startBridge(pulse: PulseConfig, onCommissionChange?: () => void): Promise<Bridge> {
   const environment = Environment.default;
   const storage = environment.get(StorageService);
   console.log(`Almacenamiento Matter: ${storage.location}`);
@@ -150,8 +150,14 @@ export async function startBridge(pulse: PulseConfig): Promise<Bridge> {
 
   for (const spec of saved) await addEndpoint(spec);
 
-  server.lifecycle.commissioned.on(() => console.log("Puente emparejado por primera vez."));
-  server.lifecycle.decommissioned.on(() => console.log("El puente quedó sin emparejar."));
+  server.lifecycle.commissioned.on(() => {
+    console.log("Puente emparejado por primera vez.");
+    onCommissionChange?.();
+  });
+  server.lifecycle.decommissioned.on(() => {
+    console.log("El puente quedó sin emparejar.");
+    onCommissionChange?.();
+  });
   await server.start();
 
   if (!server.lifecycle.isCommissioned) {
