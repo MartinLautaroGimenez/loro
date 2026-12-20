@@ -1,20 +1,24 @@
-/** Log en memoria para medir demoras en la Fase 0 (GET /v0/log). */
-export interface LogEntry {
-  at: number;
-  kind: string;
-  [k: string]: unknown;
-}
+/** Log de eventos: consola (JSON, sin secretos) + tabla event_log para el panel. */
+import type { Db } from "./db/pool.ts";
+
+export type Level = "info" | "warn" | "error";
 
 export class EventLog {
-  private items: LogEntry[] = [];
-  constructor(private max = 500) {}
-  add(kind: string, data: Record<string, unknown> = {}): void {
-    const entry = { at: Date.now(), kind, ...data };
-    this.items.push(entry);
-    if (this.items.length > this.max) this.items.shift();
-    console.log(JSON.stringify(entry));
+  constructor(private db?: Db, private quiet = false) {}
+
+  add(kind: string, data: Record<string, unknown> = {}, level: Level = "info"): void {
+    if (!this.quiet) console.log(JSON.stringify({ at: new Date().toISOString(), level, kind, ...data }));
+    this.db?.query("INSERT INTO event_log (level, kind, data) VALUES ($1, $2, $3)", [level, kind, data]).catch((e) => {
+      if (!this.quiet) console.error(JSON.stringify({ kind: "eventlog.failed", message: (e as Error).message }));
+    });
   }
-  list(): LogEntry[] {
-    return [...this.items];
+
+  async list(limit = 100, before?: number) {
+    if (!this.db) return [];
+    const { rows } = await this.db.query(
+      `SELECT id, at, level, kind, data FROM event_log WHERE ($2::bigint IS NULL OR id < $2) ORDER BY id DESC LIMIT $1`,
+      [Math.min(limit, 500), before ?? null],
+    );
+    return rows;
   }
 }

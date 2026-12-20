@@ -1,0 +1,15 @@
+import type { BridgeHub } from "./bridge.ts";
+import type { Db } from "./db/pool.ts";
+import type { EventLog } from "./eventlog.ts";
+import type { FlowEngine } from "./flows/engine.ts";
+import type { Messages } from "./services/messages.ts";
+import type { Registry } from "./services/registry.ts";
+
+export interface Ctx {
+  db: Db;
+  log: EventLog;
+  bridge: BridgeHub;
+  registry: Registry;
+  messages: Messages;
+  flows: FlowEngine;
+}

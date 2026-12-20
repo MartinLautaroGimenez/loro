@@ -107,7 +107,7 @@ export interface AlexaEnvelope {
       user?: { userId?: string };
     };
   };
-  session?: { application?: { applicationId?: string } };
+  session?: { application?: { applicationId?: string }; attributes?: Record<string, string | undefined> };
   request?: { type?: string; requestId?: string; timestamp?: string; locale?: string; intent?: { name?: string } };
 }
 

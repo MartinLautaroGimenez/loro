@@ -1,0 +1,193 @@
+/**
+ * API del panel (/admin/api). Sesión por cookie HttpOnly + SameSite=Strict y,
+ * para cualquier cambio, header "x-loro-csrf: 1" (fuerza preflight entre orígenes).
+ */
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { SESSION_COOKIE, SESSION_DAYS, createSession, deleteSession, validSession, verifyPassword } from "../auth/admin.ts";
+import { Scope, createToken } from "../auth/tokens.ts";
+import { HttpError } from "../http/errors.ts";
+import type { RateLimiter } from "../http/ratelimit.ts";
+import type { Ctx } from "../context.ts";
+import { SpeakerCreate, SpeakerUpdate, TriggerCreate, TriggerUpdate, VOICES, speakerEndpoint, triggerEndpoint } from "../services/registry.ts";
+import { HANDLES, MAX_NODES, MAX_STEPS } from "../flows/schema.ts";
+import { RunVariables } from "../flows/engine.ts";
+
+function parse<T>(schema: z.ZodType<T>, body: unknown): T {
+  const r = schema.safeParse(body ?? {});
+  if (!r.success) throw new HttpError(400, "invalid-body", z.prettifyError(r.error));
+  return r.data;
+}
+
+const FlowSave = z.object({
+  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/),
+  name: z.string().trim().min(1).max(60),
+  definition: z.unknown(),
+}).strict();
+
+export function registerAdmin(
+  app: FastifyInstance,
+  ctx: Ctx,
+  cfg: { adminPasswordHash?: string; secureCookies: boolean },
+  loginLimit: RateLimiter,
+) {
+  const cookieOpts = {
+    httpOnly: true, secure: cfg.secureCookies, sameSite: "strict" as const, path: "/", maxAge: SESSION_DAYS * 86400,
+  };
+
+  const session = async (req: FastifyRequest) => {
+    if (!(await validSession(ctx.db, req.cookies[SESSION_COOKIE]))) throw new HttpError(401, "unauthorized", "Iniciá sesión");
+    if (req.method !== "GET" && req.headers["x-loro-csrf"] !== "1") throw new HttpError(403, "csrf", "Falta el header x-loro-csrf");
+  };
+  const ok = (reply: FastifyReply, body: unknown = { ok: true }) => reply.send(body);
+
+  app.post("/admin/login", async (req, reply) => {
+    const wait = loginLimit.take(`login:${req.ip}`);
+    if (wait !== true) throw new HttpError(429, "rate-limited", "Demasiados intentos. Esperá un minuto.", { retryAfter: wait });
+    if (req.headers["x-loro-csrf"] !== "1") throw new HttpError(403, "csrf", "Falta el header x-loro-csrf");
+    if (!cfg.adminPasswordHash) throw new HttpError(503, "no-admin", "ADMIN_PASSWORD_HASH no está configurado");
+    const { password } = parse(z.object({ password: z.string().min(1).max(200) }), req.body);
+    if (!(await verifyPassword(password, cfg.adminPasswordHash))) {
+      ctx.log.add("admin.login-failed", { ip: req.ip }, "warn");
+      throw new HttpError(401, "bad-password", "Contraseña incorrecta");
+    }
+    const id = await createSession(ctx.db);
+    ctx.log.add("admin.login", {});
+    return reply.setCookie(SESSION_COOKIE, id, cookieOpts).send({ ok: true });
+  });
+
+  app.post("/admin/logout", async (req, reply) => {
+    await deleteSession(ctx.db, req.cookies[SESSION_COOKIE]);
+    return reply.clearCookie(SESSION_COOKIE, { path: "/" }).send({ ok: true });
+  });
+
+  app.register(async (r) => {
+    r.addHook("preHandler", session);
+
+    r.get("/admin/api/me", async () => ({ ok: true, voices: VOICES, handles: HANDLES, limits: { maxNodes: MAX_NODES, maxSteps: MAX_STEPS } }));
+
+    r.get("/admin/api/summary", async () => {
+      const counts = (await ctx.db.query(
+        `SELECT (SELECT count(*) FROM speakers)::int AS speakers, (SELECT count(*) FROM triggers)::int AS triggers,
+                (SELECT count(*) FROM flows)::int AS flows,
+                (SELECT count(*) FROM flow_runs WHERE created_at > now() - interval '24 hours')::int AS runs24h,
+                (SELECT count(*) FROM flow_runs WHERE status = 'failed' AND created_at > now() - interval '24 hours')::int AS failed24h,
+                (SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL)::int AS tokens`,
+      )).rows[0];
+      return { counts, bridge: ctx.bridge.status(), events: await ctx.log.list(15) };
+    });
+
+    // ---- speakers
+    r.get("/admin/api/speakers", async () => ({
+      speakers: (await ctx.registry.listSpeakers()).map((s) => ({ ...s, endpoint: speakerEndpoint(s.slug) })),
+    }));
+    r.post("/admin/api/speakers", async (req) => ctx.registry.createSpeaker(parse(SpeakerCreate, req.body)));
+    r.patch<{ Params: { id: string } }>("/admin/api/speakers/:id", async (req) =>
+      ctx.registry.updateSpeaker(req.params.id, parse(SpeakerUpdate, req.body)));
+    r.delete<{ Params: { id: string } }>("/admin/api/speakers/:id", async (req, reply) => {
+      await ctx.registry.deleteSpeaker(req.params.id);
+      return ok(reply);
+    });
+    r.post<{ Params: { id: string } }>("/admin/api/speakers/:id/test", async (req) => {
+      const { text } = parse(z.object({ text: z.string().trim().min(1).max(500).default("Prueba de Loro.") }), req.body);
+      const s = await ctx.registry.speaker(req.params.id);
+      return ctx.messages.announce(s.slug, [{ text }]);
+    });
+    r.post<{ Params: { id: string } }>("/admin/api/speakers/:id/pair", async (req) => {
+      const s = await ctx.registry.startPairing(req.params.id);
+      // Activa el endpoint: la rutina abre la skill en el Echo y este queda asociado.
+      const msg = await ctx.messages.announce(s.slug, [{ text: `Este parlante quedó asociado a ${s.name}.` }]);
+      return { ok: true, messageId: msg.id };
+    });
+    r.delete<{ Params: { deviceId: string } }>("/admin/api/devices/:deviceId", async (req, reply) => {
+      await ctx.registry.unpairDevice(req.params.deviceId);
+      return ok(reply);
+    });
+
+    // ---- triggers
+    r.get("/admin/api/triggers", async () => ({
+      triggers: (await ctx.registry.listTriggers()).map((t) => ({ ...t, endpoint: triggerEndpoint(t.slug) })),
+    }));
+    r.post("/admin/api/triggers", async (req) => ctx.registry.createTrigger(parse(TriggerCreate, req.body)));
+    r.patch<{ Params: { id: string } }>("/admin/api/triggers/:id", async (req) =>
+      ctx.registry.updateTrigger(req.params.id, parse(TriggerUpdate, req.body)));
+    r.delete<{ Params: { id: string } }>("/admin/api/triggers/:id", async (req, reply) => {
+      await ctx.registry.deleteTrigger(req.params.id);
+      return ok(reply);
+    });
+    r.post<{ Params: { id: string } }>("/admin/api/triggers/:id/test", async (req) => {
+      const t = await ctx.registry.trigger(req.params.id);
+      const ack = await ctx.bridge.activate(triggerEndpoint(t.slug), 10_000);
+      return { ok: true, appliedAt: ack.appliedAt ?? null };
+    });
+
+    // ---- flows
+    r.get("/admin/api/flows", async () => ({ flows: await ctx.flows.listFlows() }));
+    r.get<{ Params: { id: string } }>("/admin/api/flows/:id", async (req) => ctx.flows.getFlow(req.params.id));
+    r.post("/admin/api/flows", async (req) => ctx.flows.saveFlow(parse(FlowSave, req.body)));
+    r.put<{ Params: { id: string } }>("/admin/api/flows/:id", async (req) => {
+      const f = await ctx.flows.getFlow(req.params.id);
+      const b = parse(FlowSave.partial({ slug: true }), req.body);
+      return ctx.flows.saveFlow({ slug: f.slug, name: b.name, definition: b.definition }, f.id);
+    });
+    r.post("/admin/api/flows/validate", async (req) => {
+      ctx.flows.validate((req.body as { definition?: unknown })?.definition);
+      return { ok: true };
+    });
+    r.delete<{ Params: { id: string } }>("/admin/api/flows/:id", async (req, reply) => {
+      await ctx.flows.deleteFlow(req.params.id);
+      return ok(reply);
+    });
+    r.post<{ Params: { id: string } }>("/admin/api/flows/:id/run", async (req) => {
+      const f = await ctx.flows.getFlow(req.params.id);
+      const { variables } = parse(z.object({ variables: RunVariables.default({}) }), req.body);
+      const run = await ctx.flows.startRun(f.slug, variables, "panel");
+      return { runId: run.id };
+    });
+    r.get<{ Querystring: { flow?: string } }>("/admin/api/runs", async (req) => ({ runs: await ctx.flows.listRuns({ flow: req.query.flow }) }));
+    r.get<{ Params: { id: string } }>("/admin/api/runs/:id", async (req) => ctx.flows.getRun(req.params.id));
+    r.post<{ Params: { id: string } }>("/admin/api/runs/:id/cancel", async (req, reply) => {
+      await ctx.flows.cancelRun(req.params.id);
+      return ok(reply);
+    });
+
+    // ---- tokens
+    r.get("/admin/api/tokens", async () => ({
+      tokens: (await ctx.db.query(
+        `SELECT id, name, prefix, scopes, created_at, last_used_at, revoked_at FROM api_tokens ORDER BY created_at DESC`,
+      )).rows,
+    }));
+    r.post("/admin/api/tokens", async (req) => {
+      const b = parse(z.object({ name: z.string().trim().min(1).max(60), scopes: z.array(Scope).min(1).max(20) }).strict(), req.body);
+      const { token, row } = await createToken(ctx.db, b.name, b.scopes);
+      ctx.log.add("token.created", { name: row.name, prefix: row.prefix, scopes: row.scopes });
+      return { token, ...row };
+    });
+    r.post<{ Params: { id: string } }>("/admin/api/tokens/:id/revoke", async (req, reply) => {
+      await ctx.db.query(`UPDATE api_tokens SET revoked_at = now() WHERE id::text = $1 AND revoked_at IS NULL`, [req.params.id]);
+      ctx.log.add("token.revoked", { id: req.params.id });
+      return ok(reply);
+    });
+
+    // ---- variables globales
+    r.get("/admin/api/variables", async () => ({ variables: (await ctx.db.query(`SELECT * FROM variables ORDER BY key`)).rows }));
+    r.put<{ Params: { key: string } }>("/admin/api/variables/:key", async (req) => {
+      const key = z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,40}$/).parse(req.params.key);
+      const { value } = parse(z.object({ value: z.union([z.string().max(1000), z.number(), z.boolean()]) }), req.body);
+      await ctx.db.query(
+        `INSERT INTO variables (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = now()`,
+        [key, JSON.stringify(value)],
+      );
+      return { ok: true };
+    });
+    r.delete<{ Params: { key: string } }>("/admin/api/variables/:key", async (req, reply) => {
+      await ctx.db.query(`DELETE FROM variables WHERE key = $1`, [req.params.key]);
+      return ok(reply);
+    });
+
+    // ---- log
+    r.get<{ Querystring: { before?: string; limit?: string } }>("/admin/api/events", async (req) => ({
+      events: await ctx.log.list(Number(req.query.limit ?? 100), req.query.before ? Number(req.query.before) : undefined),
+    }));
+  });
+}

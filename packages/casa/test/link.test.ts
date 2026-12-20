@@ -32,7 +32,7 @@ const until = async (cond: () => boolean, ms = 3000) => {
 
 function link(url: string, activate = async () => Date.now(), extra: Partial<ConstructorParameters<typeof CloudLink>[0]> = {}) {
   const l = new CloudLink({
-    url, token: "secreto-del-puente", endpoints: ["contacto", "boton"],
+    url, token: "secreto-del-puente", endpoints: () => ["contacto", "boton"],
     activator: { activate }, isCommissioned: () => false,
     minBackoffMs: 20, maxBackoffMs: 100, log: () => {}, ...extra,
   });
@@ -46,7 +46,7 @@ describe("CloudLink", () => {
     link(s.url).start();
     await until(() => s.msgs.length > 0);
     expect(s.headers[0]).toBe("Bearer secreto-del-puente");
-    expect(s.msgs[0]).toMatchObject({ type: "hello", protocol: 1, endpoints: ["contacto", "boton"] });
+    expect(s.msgs[0]).toMatchObject({ type: "hello", protocol: 2, endpoints: ["contacto", "boton"] });
   });
 
   it("confirma cada evento y no redispara duplicados", async () => {

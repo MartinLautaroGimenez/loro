@@ -1,1 +1,21 @@
-{"name":"@loro/cloud","version":"0.0.0","private":true,"type":"module","scripts":{"start":"tsx src/main.ts"},"dependencies":{"@loro/protocol":"0.0.0","fastify":"5.12.10","tsx":"4.23.16","ws":"8.23.4","zod":"4.6.7"}}
+{
+  "name": "@loro/cloud",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "hash-password": "tsx src/scripts-hash-password.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.6",
+    "@fastify/static": "11.0.0",
+    "@loro/protocol": "0.0.0",
+    "fastify": "5.12.10",
+    "pg": "8.23.1",
+    "tsx": "4.23.16",
+    "undici": "8.14.1",
+    "ws": "8.23.4",
+    "zod": "4.6.7"
+  }
+}

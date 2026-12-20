@@ -1,18 +1,31 @@
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildApp } from "./app.ts";
+import { migrate } from "./db/migrate.ts";
+import { createPool } from "./db/pool.ts";
 
-function required(name: string): string {
+function required(name: string, min = 16): string {
   const v = process.env[name];
-  if (!v || v.length < 16) {
-    console.error(`Falta la variable ${name} (mínimo 16 caracteres).`);
+  if (!v || v.length < min) {
+    console.error(`Falta la variable ${name} (mínimo ${min} caracteres).`);
     process.exit(1);
   }
   return v;
 }
 
+const db = createPool(required("DATABASE_URL", 10));
+await migrate(db, (m) => console.log(JSON.stringify({ kind: "migrate", message: m })));
+
+if (!process.env.ADMIN_PASSWORD_HASH) console.warn(JSON.stringify({ kind: "warn", message: "ADMIN_PASSWORD_HASH no está configurado: el panel no permite iniciar sesión" }));
+
+const here = dirname(fileURLToPath(import.meta.url));
 const { app } = buildApp({
-  apiToken: required("API_TOKEN"),
+  db,
   bridgeToken: required("BRIDGE_TOKEN"),
   skillId: required("ALEXA_SKILL_ID"),
+  adminPasswordHash: process.env.ADMIN_PASSWORD_HASH,
+  panelDir: process.env.PANEL_DIR ?? resolve(here, "../../panel/dist"),
+  secureCookies: process.env.INSECURE_COOKIES !== "1",
 });
 
 const port = Number(process.env.PORT ?? 3000);
@@ -26,5 +39,5 @@ try {
 console.log(JSON.stringify({ kind: "listening", port }));
 
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
-  process.on(sig, () => void app.close().then(() => process.exit(0)));
+  process.on(sig, () => void app.close().then(() => db.end()).then(() => process.exit(0)));
 }

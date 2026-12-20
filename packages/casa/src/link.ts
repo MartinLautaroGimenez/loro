@@ -6,14 +6,17 @@
  *   repiten el ack original sin volver a disparar.
  */
 import WebSocket from "ws";
-import { CloudToCasa, PROTOCOL_VERSION, parseJson, type AckMsg, type EndpointName } from "@loro/protocol";
+import { CloudToCasa, PROTOCOL_VERSION, parseJson, type AckMsg, type ActivateMsg, type EndpointSpec } from "@loro/protocol";
 import type { Activator } from "./matter.ts";
 
 export interface LinkOptions {
   url: string;
   token: string;
-  endpoints: EndpointName[];
+  /** Ids de endpoints que existen ahora en el puente. */
+  endpoints: () => string[];
   activator: Activator;
+  /** Aplica la lista completa de endpoints que manda la nube. */
+  sync?: (specs: EndpointSpec[]) => Promise<string[]>;
   isCommissioned: () => boolean;
   watchdogMs?: number;
   minBackoffMs?: number;
@@ -32,7 +35,7 @@ export class CloudLink {
   private retryTimer?: NodeJS.Timeout;
   /** id -> ack ya enviado (o en curso), para responder duplicados sin redisparar. */
   private seen = new Map<string, Promise<AckMsg>>();
-  readonly opts: Required<Omit<LinkOptions, "log">> & Pick<LinkOptions, "log">;
+  readonly opts: Required<Omit<LinkOptions, "log" | "sync">> & Pick<LinkOptions, "log" | "sync">;
 
   constructor(opts: LinkOptions) {
     this.opts = { watchdogMs: 45_000, minBackoffMs: 1_000, maxBackoffMs: 30_000, now: Date.now, ...opts };
@@ -74,7 +77,7 @@ export class CloudLink {
         JSON.stringify({
           type: "hello",
           protocol: PROTOCOL_VERSION,
-          endpoints: this.opts.endpoints,
+          endpoints: this.opts.endpoints(),
           commissioned: this.opts.isCommissioned(),
         }),
       );
@@ -115,6 +118,16 @@ export class CloudLink {
       this.log("link.bad-message");
       return;
     }
+    if (msg.type === "sync") {
+      try {
+        const ids = this.opts.sync ? await this.opts.sync(msg.endpoints) : this.opts.endpoints();
+        this.log("link.synced", { count: ids.length });
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "synced", endpoints: ids }));
+      } catch (e) {
+        this.log("link.sync-failed", { message: e instanceof Error ? e.message : String(e) });
+      }
+      return;
+    }
     const existing = this.seen.get(msg.id);
     if (existing) {
       this.log("event.duplicate", { id: msg.id });
@@ -129,13 +142,13 @@ export class CloudLink {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(ack));
   }
 
-  private async handle(msg: CloudToCasa): Promise<AckMsg> {
+  private async handle(msg: ActivateMsg): Promise<AckMsg> {
     const now = this.opts.now();
     if (msg.expiresAt <= now) {
       this.log("event.expired", { id: msg.id, lateMs: now - msg.expiresAt });
       return { type: "ack", id: msg.id, ok: false, error: "expired" };
     }
-    if (!this.opts.endpoints.includes(msg.endpoint)) {
+    if (!this.opts.endpoints().includes(msg.endpoint)) {
       return { type: "ack", id: msg.id, ok: false, error: "unknown-endpoint" };
     }
     try {

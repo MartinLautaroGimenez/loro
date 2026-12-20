@@ -1,4 +1,3 @@
-import { PHASE0_ENDPOINTS } from "@loro/protocol";
 import { CloudLink } from "./link.ts";
 import { startBridge } from "./matter.ts";
 
@@ -26,8 +25,9 @@ const bridge = await startBridge({
 const link = new CloudLink({
   url: cloudUrl,
   token: env("LORO_BRIDGE_TOKEN"),
-  endpoints: [...PHASE0_ENDPOINTS],
+  endpoints: () => bridge.endpointIds(),
   activator: bridge,
+  sync: (specs) => bridge.sync(specs),
   isCommissioned: () => bridge.isCommissioned(),
 });
 link.start();

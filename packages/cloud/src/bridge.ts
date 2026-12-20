@@ -5,7 +5,8 @@
  */
 import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
-import { AckMsg, CasaToCloud, parseJson, type EndpointName, type HelloMsg } from "@loro/protocol";
+import { AckMsg, CasaToCloud, parseJson, type EndpointSpec, type HelloMsg } from "@loro/protocol";
+import type { Db } from "./db/pool.ts";
 import type { EventLog } from "./eventlog.ts";
 
 export const HEARTBEAT_MS = 15_000;
@@ -31,18 +32,46 @@ export class BridgeHub {
   private waiters = new Map<string, Waiter>();
   connectedAt?: number;
 
+  private endpoints: string[] = [];
+  /** Lista deseada de endpoints (la define la base). */
+  private specsProvider: () => Promise<EndpointSpec[]> = async () => [];
+
   constructor(
     private log: EventLog,
     private opts = { heartbeatMs: HEARTBEAT_MS, ackTimeoutMs: ACK_TIMEOUT_MS },
+    private db?: Db,
   ) {}
+
+  setSpecsProvider(fn: () => Promise<EndpointSpec[]>): void {
+    this.specsProvider = fn;
+  }
 
   status() {
     return {
       connected: !!this.socket && !!this.hello,
       connectedAt: this.connectedAt ?? null,
       commissioned: this.hello?.commissioned ?? null,
-      endpoints: this.hello?.endpoints ?? [],
+      endpoints: this.endpoints,
     };
+  }
+
+  private persist(): void {
+    const s = this.status();
+    this.db
+      ?.query(
+        `UPDATE bridge_status SET connected = $1, connected_at = to_timestamp($2::double precision / 1000),
+           last_seen_at = now(), commissioned = $3, endpoints = $4, updated_at = now() WHERE id = 1`,
+        [s.connected, s.connectedAt, s.commissioned, JSON.stringify(s.endpoints)],
+      )
+      .catch(() => {});
+  }
+
+  /** Manda al puente la lista completa de endpoints (al conectar y tras cada cambio). */
+  async sync(): Promise<void> {
+    const ws = this.socket;
+    if (!ws || !this.hello || ws.readyState !== ws.OPEN) return;
+    const endpoints = await this.specsProvider();
+    ws.send(JSON.stringify({ type: "sync", endpoints }));
   }
 
   attach(ws: WebSocket): void {
@@ -56,14 +85,18 @@ export class BridgeHub {
     this.connectedAt = Date.now();
     this.log.add("bridge.connected");
 
-    ws.on("pong", () => (this.alive = true));
+    ws.on("pong", () => {
+      this.alive = true;
+      this.persist();
+    });
     ws.on("message", (data) => this.onMessage(ws, data.toString()));
     ws.on("close", (code) => {
       if (this.socket !== ws) return;
       this.socket = undefined;
       this.hello = undefined;
       clearInterval(this.heartbeat);
-      this.log.add("bridge.disconnected", { code });
+      this.log.add("bridge.disconnected", { code }, "warn");
+      this.persist();
       for (const [id, w] of this.waiters) {
         clearTimeout(w.timer);
         w.reject(new BridgeError("bridge-offline", "el puente se desconectó antes de confirmar"));
@@ -94,7 +127,16 @@ export class BridgeHub {
     }
     if (msg.type === "hello") {
       this.hello = msg;
-      this.log.add("bridge.hello", { endpoints: msg.endpoints, commissioned: msg.commissioned });
+      this.endpoints = msg.endpoints;
+      this.log.add("bridge.hello", { endpoints: msg.endpoints.length, commissioned: msg.commissioned });
+      this.persist();
+      void this.sync().catch((e) => this.log.add("bridge.sync-failed", { message: (e as Error).message }, "error"));
+      return;
+    }
+    if (msg.type === "synced") {
+      this.endpoints = msg.endpoints;
+      this.log.add("bridge.synced", { endpoints: msg.endpoints.length });
+      this.persist();
       return;
     }
     const w = this.waiters.get(msg.id);
@@ -105,7 +147,7 @@ export class BridgeHub {
   }
 
   /** Activa un endpoint y espera el ack. Nunca finge éxito. */
-  activate(endpoint: EndpointName, ttlMs: number): Promise<AckMsg & { id: string; sentAt: number }> {
+  activate(endpoint: string, ttlMs: number): Promise<AckMsg & { id: string; sentAt: number }> {
     const ws = this.socket;
     if (!ws || !this.hello || ws.readyState !== ws.OPEN) {
       return Promise.reject(new BridgeError("bridge-offline", "loro-casa no está conectado"));
@@ -116,6 +158,7 @@ export class BridgeHub {
       const timer = setTimeout(() => {
         this.waiters.delete(id);
         reject(new BridgeError("ack-timeout", "loro-casa no confirmó el evento a tiempo"));
+        this.log.add("bridge.ack-timeout", { endpoint }, "warn");
       }, this.opts.ackTimeoutMs);
       this.waiters.set(id, {
         resolve: (a) =>
