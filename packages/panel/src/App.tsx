@@ -10,6 +10,9 @@ import { Tokens } from "./pages/Tokens";
 import { Playground } from "./pages/Playground";
 import { Log } from "./pages/Log";
 import { Guide } from "./pages/Guide";
+import { Variables } from "./pages/Variables";
+import { NavIcon } from "./icons";
+import { BridgeDot } from "./ui";
 
 export interface Meta {
   voices: string[];
@@ -17,9 +20,11 @@ export interface Meta {
   limits: { maxNodes: number; maxSteps: number };
 }
 
-const NAV: Array<[string, string]> = [
-  ["/", "Inicio"], ["/speakers", "Speakers"], ["/triggers", "Routine Triggers"], ["/flows", "Flows"],
-  ["/registro", "Registro"], ["/tokens", "Tokens"], ["/playground", "Playground"], ["/guia", "Guía de rutinas"],
+const NAV: Array<{ section?: string; items: Array<[string, string, string]> }> = [
+  { items: [["/", "Inicio", "home"]] },
+  { section: "Dispositivos", items: [["/speakers", "Speakers", "speaker"], ["/triggers", "Routine Triggers", "trigger"]] },
+  { section: "Automatización", items: [["/flows", "Flows", "flow"], ["/variables", "Variables", "variable"], ["/registro", "Registro", "log"]] },
+  { section: "Conexión", items: [["/tokens", "Tokens", "token"], ["/playground", "Playground", "play"], ["/guia", "Guía de rutinas", "guide"]] },
 ];
 
 export function App() {
@@ -40,29 +45,37 @@ export function App() {
   else
     page = ({
       "/": <Home />, "/speakers": <Speakers voices={meta.voices} />, "/triggers": <Triggers />, "/flows": <Flows />,
-      "/registro": <Log />, "/tokens": <Tokens />, "/playground": <Playground />, "/guia": <Guide />,
+      "/registro": <Log />, "/variables": <Variables />, "/tokens": <Tokens />, "/playground": <Playground />, "/guia": <Guide />,
     } as Record<string, React.ReactNode>)[path] ?? <p>Página inexistente. <Link to="/">Volver al inicio</Link></p>;
 
   const active = (to: string) => (to === "/" ? path === "/" : path.startsWith(to));
   return (
-    <div className="shell">
+    <div className={`shell ${flowMatch ? "wide" : ""}`}>
       <div className="topbar">
-        <span className="brand" style={{ margin: 0 }}><img src="/favicon.svg" alt="" /> Loro</span>
-        <button className="btn small" onClick={() => setOpen(true)} aria-label="Abrir menú">Menú</button>
+        <span className="brand"><img src="/favicon.svg" alt="" /> Loro</span>
+        <button className="iconbtn dark" onClick={() => setOpen(true)} aria-label="Abrir menú"><NavIcon name="menu" /></button>
       </div>
       <aside className={`side ${open ? "open" : ""}`}>
-        <div className="spread" style={{ marginBottom: 0 }}>
+        <div className="side-head">
           <span className="brand"><img src="/favicon.svg" alt="" /> Loro</span>
-          {open && <button className="btn small" onClick={() => setOpen(false)} aria-label="Cerrar menú">✕</button>}
+          {open && <button className="iconbtn dark" onClick={() => setOpen(false)} aria-label="Cerrar menú"><NavIcon name="close" /></button>}
         </div>
         <nav className="nav">
-          {NAV.map(([to, label]) => (
-            <Link key={to} to={to} className={active(to) ? "on" : ""} onClick={() => setOpen(false)}>{label}</Link>
+          {NAV.map((g, i) => (
+            <div key={i} className="nav-group">
+              {g.section && <div className="nav-title">{g.section}</div>}
+              {g.items.map(([to, label, icon]) => (
+                <Link key={to} to={to} className={active(to) ? "on" : ""} onClick={() => setOpen(false)}>
+                  <NavIcon name={icon} /> {label}
+                </Link>
+              ))}
+            </div>
           ))}
         </nav>
         <div className="foot">
-          <button className="btn small" onClick={async () => { await api("POST", "/admin/logout", {}); setMeta(null); navigate("/"); }}>
-            Cerrar sesión
+          <BridgeDot />
+          <button className="navbtn" onClick={async () => { await api("POST", "/admin/logout", {}); setMeta(null); navigate("/"); }}>
+            <NavIcon name="logout" /> Cerrar sesión
           </button>
         </div>
       </aside>

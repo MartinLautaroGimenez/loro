@@ -88,3 +88,12 @@ export function StatusPill({ status }: { status: string }) {
 }
 
 export const KIND_LABEL: Record<string, string> = { contact: "Sensor de contacto", button: "Botón" };
+
+/** Estado del puente, chico, para el pie del menú. */
+export function BridgeDot() {
+  const { data } = useLoad<{ bridge: { connected: boolean; commissioned: boolean | null } }>("/admin/api/summary", 10000);
+  if (!data) return null;
+  const b = data.bridge;
+  const [cls, label] = !b.connected ? ["err", "Puente desconectado"] : b.commissioned === false ? ["warn", "Puente sin emparejar"] : ["ok", "Puente conectado"];
+  return <div className={`bridge-dot ${cls}`}><span className="dot" /> {label}</div>;
+}
