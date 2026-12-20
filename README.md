@@ -242,9 +242,11 @@ nombrar la skill.
    `gemini-helium`), `GEMINI_THINKING_LEVEL` (`minimal`), `GEMINI_TIMEOUT_MS`
    (`6500`) y `GEMINI_SEARCH=off` para no buscar en Google.
 
-La búsqueda en Google (para datos actuales) viene activada. Según Google, incluye
-5.000 búsquedas gratis por mes; pasado eso cuesta USD 14 cada 1.000, solo si tu
-proyecto tiene facturación activada.
+La búsqueda en Google (para datos actuales) solo funciona si el proyecto de
+Google tiene facturación activada: en el nivel gratuito Google la marca como "Not
+available" y responde 429. En ese caso Loro responde igual, sin buscar, y vuelve a
+intentar la búsqueda cada 30 minutos. Con facturación incluye 5.000 búsquedas
+gratis por mes; pasado eso cuesta USD 14 cada 1.000.
 3. Consola de Alexa → tu skill → **Build** → **Interaction Model** →
    **JSON Editor**. Reemplazá todo por el contenido de
    [`docs/alexa-modelo-interaccion.json`](docs/alexa-modelo-interaccion.json),

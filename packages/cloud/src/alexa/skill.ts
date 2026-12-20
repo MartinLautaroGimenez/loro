@@ -125,7 +125,7 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
         const started = Date.now();
         try {
           const answer = await gemini.ask(question, history);
-          log.add("alexa.ask", { device: tag, ok: true, ms: Date.now() - started, chars: answer.length });
+          log.add("alexa.ask", { device: tag, ok: true, ms: Date.now() - started, chars: answer.length, ...(gemini.searchRejected ? { searchRejected: gemini.searchRejected } : {}) });
           return speak([{ text: answer }, { text: FOLLOW_UP }], {
             keepOpen: true,
             reprompt: [{ text: REPROMPT }],

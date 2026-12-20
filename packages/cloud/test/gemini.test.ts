@@ -47,6 +47,24 @@ describe("cliente de Gemini", () => {
     expect(err.kind).toBe("timeout");
   });
 
+  it("si Google rechaza la búsqueda, responde sin ella y la pausa", async () => {
+    const bodies: any[] = [];
+    const g = createGemini({
+      apiKey: "k",
+      fetchImpl: (async (_u: string, i: RequestInit) => {
+        const b = JSON.parse(String(i.body));
+        bodies.push(b);
+        return b.tools
+          ? new Response(JSON.stringify({ error: { code: "quota_exceeded", message: "x" } }), { status: 429 })
+          : new Response(JSON.stringify(okBody("sin búsqueda")));
+      }) as typeof fetch,
+    });
+    expect(await g.ask("a")).toBe("sin búsqueda");
+    expect(g.searchRejected).toBe("http: 429 quota_exceeded");
+    expect(await g.ask("b")).toBe("sin búsqueda");
+    expect(bodies.map((b) => !!b.tools)).toEqual([true, false, false]);
+  });
+
   it("forSpeech y extractText", () => {
     expect(forSpeech("# Título\n- uno\n- [dos](http://x)\n`tres`")).toBe("Título uno dos tres");
     expect(forSpeech("a. ".repeat(1000)).length).toBeLessThanOrEqual(1201);

@@ -15,6 +15,8 @@ export interface Turn {
 
 export interface Asker {
   ask(question: string, history?: Turn[]): Promise<string>;
+  /** Último rechazo de la búsqueda de Google, si lo hubo (para el registro). */
+  readonly searchRejected?: string;
 }
 
 export class GeminiError extends Error {
@@ -83,43 +85,67 @@ export function extractText(body: unknown): string {
   return (last?.content ?? []).filter((c) => c.type === "text" && typeof c.text === "string").map((c) => c.text).join("");
 }
 
+/** Tras un rechazo de la búsqueda (p. ej. 429: no disponible en el nivel gratuito), se pausa este tiempo. */
+const SEARCH_PAUSE_MS = 30 * 60_000;
+
 export function createGemini(opts: GeminiOptions): Asker {
   const doFetch = opts.fetchImpl ?? fetch;
   const model = opts.model ?? "gemini-helium";
   const timeoutMs = opts.timeoutMs ?? 6500;
-  const search = opts.search ?? true;
+  const clock = () => opts.now?.() ?? new Date();
+  let searchPausedUntil = 0;
+  let searchRejected: string | undefined;
+
+  const call = async (question: string, history: Turn[], search: boolean, signal: AbortSignal) => {
+    try {
+      return await doFetch(GEMINI_URL, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-goog-api-key": opts.apiKey,
+          "api-revision": GEMINI_API_REVISION,
+        },
+        body: JSON.stringify({
+          model,
+          system_instruction: systemInstruction(clock(), search),
+          input: buildInput(question, history),
+          ...(search ? { tools: [{ type: "google_search" }] } : {}),
+          generation_config: { thinking_level: opts.thinkingLevel ?? "minimal", max_output_tokens: 400 },
+          store: false,
+        }),
+        signal,
+      });
+    } catch (e) {
+      const name = (e as Error).name;
+      throw new GeminiError(name === "TimeoutError" || name === "AbortError" ? "timeout" : "network", (e as Error).message);
+    }
+  };
+
+  /** Solo el estado y el código de error de Google (p. ej. quota_exceeded); nunca el cuerpo completo. */
+  const failure = async (res: Response) => {
+    const body = (await res.json().catch(() => null)) as { error?: { code?: unknown; status?: unknown } } | null;
+    const code = body?.error?.status ?? body?.error?.code;
+    return new GeminiError("http", typeof code === "string" || typeof code === "number" ? `${res.status} ${String(code).slice(0, 40)}` : String(res.status));
+  };
+
   return {
     async ask(question, history = []) {
-      let res: Response;
-      try {
-        res = await doFetch(GEMINI_URL, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-goog-api-key": opts.apiKey,
-            "api-revision": GEMINI_API_REVISION,
-          },
-          body: JSON.stringify({
-            model,
-            system_instruction: systemInstruction(opts.now?.() ?? new Date(), search),
-            input: buildInput(question, history),
-            ...(search ? { tools: [{ type: "google_search" }] } : {}),
-            generation_config: { thinking_level: opts.thinkingLevel ?? "minimal", max_output_tokens: 400 },
-            store: false,
-          }),
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-      } catch (e) {
-        const name = (e as Error).name;
-        throw new GeminiError(name === "TimeoutError" || name === "AbortError" ? "timeout" : "network", (e as Error).message);
+      // Un solo plazo para todo, incluido el reintento sin búsqueda.
+      const signal = AbortSignal.timeout(timeoutMs);
+      const wantSearch = (opts.search ?? true) && Date.now() >= searchPausedUntil;
+      let res = await call(question, history, wantSearch, signal);
+      if (!res.ok && wantSearch && [400, 403, 429].includes(res.status)) {
+        searchRejected = (await failure(res)).message;
+        searchPausedUntil = Date.now() + SEARCH_PAUSE_MS;
+        res = await call(question, history, false, signal);
       }
-      if (!res.ok) {
-        // Solo el código: el cuerpo puede repetir datos del pedido.
-        throw new GeminiError("http", String(res.status));
-      }
+      if (!res.ok) throw await failure(res);
       const text = forSpeech(extractText(await res.json().catch(() => null)));
       if (!text) throw new GeminiError("empty");
       return text;
+    },
+    get searchRejected() {
+      return searchRejected;
     },
   };
 }
