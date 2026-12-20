@@ -142,6 +142,7 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
         return listen("Podés preguntarme cosas como: qué es la fotosíntesis, o por qué el cielo es azul. Para terminar, decí listo.", history);
       }
       if (gemini && intent === "AMAZON.FallbackIntent") {
+        log.add("alexa.intent", { device: tag, intent, chat: history.length });
         return listen("No entendí. Probá empezando con qué, cómo, por qué o quiero saber.", history);
       }
       if (gemini && intent === "AMAZON.YesIntent" && !attrs.loroRunId) return listen("Dale, ¿qué querés saber?", history);
@@ -153,6 +154,13 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
     }
 
     if (type === "SessionEndedRequest") {
+      // Alexa explica por qué cerró: USER_INITIATED, EXCEEDED_MAX_REPROMPTS o ERROR (con error.type/message).
+      const req = env.request as { reason?: unknown; error?: { type?: unknown; message?: unknown } } | undefined;
+      log.add("alexa.session-ended", {
+        device: tag,
+        reason: String(req?.reason ?? ""),
+        ...(req?.error ? { errorType: String(req.error.type ?? ""), errorMessage: String(req.error.message ?? "").slice(0, 200) } : {}),
+      }, req?.reason === "ERROR" ? "warn" : "info");
       if (attrs.loroRunId && attrs.loroNodeId) await flows.answer(attrs.loroRunId, attrs.loroNodeId, "sin_respuesta");
       return emptyResponse();
     }
