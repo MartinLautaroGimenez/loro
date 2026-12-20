@@ -38,7 +38,7 @@ export interface GeminiOptions {
 
 const MAX_ANSWER_CHARS = 1200;
 
-function systemInstruction(now: Date, search: boolean): string {
+export function systemInstruction(now: Date, search: boolean): string {
   const fecha = now.toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", dateStyle: "full", timeStyle: "short" });
   return [
     "Sos Loro, un asistente de voz en un parlante Echo de una casa en Argentina.",
@@ -46,7 +46,7 @@ function systemInstruction(now: Date, search: boolean): string {
     "Tu respuesta se lee en voz alta: no uses markdown, listas, emojis, tablas ni enlaces.",
     "Escribí los números y las unidades como se dicen en voz alta.",
     search
-      ? "Para datos actuales (programas de TV, resultados, noticias, clima) buscá en Google y respondé con lo que encuentres, sin leer enlaces ni nombres de páginas."
+      ? "Para datos actuales (programas de TV, resultados, noticias, clima) buscá en internet y respondé con lo que encuentres, sin leer enlaces ni nombres de páginas."
       : "Si te piden algo en tiempo real que no podés saber (clima de hoy, resultados, noticias recientes), decilo en una oración.",
     `Fecha y hora actuales: ${fecha}.`,
   ].join(" ");
@@ -57,6 +57,7 @@ export function forSpeech(text: string): string {
   let t = text
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]*)`/g, "$1")
+    .replace(/\s*\(\[[^\]]*\]\([^)]*\)\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/^\s{0,3}#{1,6}\s*/gm, "")
     .replace(/^\s*[-*•]\s+/gm, "")

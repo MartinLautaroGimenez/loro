@@ -5,7 +5,7 @@
  *  - AMAZON.YesIntent / AMAZON.NoIntent: respuesta a la pregunta.
  *  - SessionEndedRequest con pregunta abierta: rama "sin respuesta".
  *  - Preguntas libres (si hay GEMINI_API_KEY): intents con un slot AMAZON.SearchQuery
- *    "consulta"; se responden con Gemini y la sesión sigue abierta.
+ *    "consulta"; se responden con un modelo de IA (OpenAI o Gemini) y la sesión sigue abierta.
  *  - AMAZON.StopIntent / CancelIntent y el resto: cierran.
  */
 import type { EventLog } from "../eventlog.ts";
@@ -134,7 +134,7 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
         } catch (e) {
           const kind = e instanceof GeminiError ? e.kind : "error";
           log.add("alexa.ask", { device: tag, ok: false, ms: Date.now() - started, error: kind, detail: (e as Error).message.slice(0, 120) }, "warn");
-          const text = kind === "timeout" ? "Gemini tardó demasiado en responder. Probá de nuevo." : "No pude consultar a Gemini en este momento. Probá de nuevo en un rato.";
+          const text = kind === "timeout" ? "La respuesta tardó demasiado. Probá de nuevo." : "No pude buscar la respuesta en este momento. Probá de nuevo en un rato.";
           return listen(text, history);
         }
       }

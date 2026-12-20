@@ -228,6 +228,25 @@ account linking (no hace falta: el `deviceId` alcanza para saber qué Echo es).
 Prueba: "**Alexa, abre mi loro**" → tiene que decir "Este dispositivo todavía
 no está asociado…" o "No hay mensajes." y cerrarse.
 
+### Preguntas libres con OpenAI (opcional)
+
+Con `OPENAI_API_KEY` cargada, "mi loro" responde preguntas con la API de OpenAI
+(modelo `gpt-6-luna`, el más barato con búsqueda web). Si están las dos claves,
+se usa OpenAI.
+
+1. platform.openai.com → **API keys** → **Create new secret key**. No la pegues
+   en ningún chat.
+2. Railway → servicio `loro` → **Variables**: `OPENAI_API_KEY` = la clave.
+   Opcionales: `OPENAI_MODEL` (`gpt-6-luna`), `OPENAI_REASONING_EFFORT` (`none`),
+   `OPENAI_SEARCH=off` (sin búsqueda web) y `AI_TIMEOUT_MS` (`6500`).
+3. El modelo de interacción de Alexa es el mismo de la sección de Gemini.
+
+Costo según la página de precios de OpenAI: USD 0,10 por millón de tokens de
+entrada y USD 0,50 por millón de salida; cada búsqueda web cuesta USD 10 cada
+1.000 (1 centavo) más los tokens del contenido encontrado. El modelo decide
+cuándo buscar. Si se acaba el saldo, el registro muestra
+`429 credit_balance_exhausted`.
+
 ### Preguntas libres con Gemini (opcional)
 
 Con `GEMINI_API_KEY` cargada, "mi loro" también responde preguntas usando la

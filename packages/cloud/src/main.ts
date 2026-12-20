@@ -4,6 +4,7 @@ import { buildApp } from "./app.ts";
 import { migrate } from "./db/migrate.ts";
 import { createPool } from "./db/pool.ts";
 import { createGemini } from "./alexa/gemini.ts";
+import { createOpenAI } from "./alexa/openai.ts";
 
 function required(name: string, min = 16): string {
   const v = process.env[name];
@@ -19,16 +20,30 @@ await migrate(db, (m) => console.log(JSON.stringify({ kind: "migrate", message: 
 
 if (!process.env.ADMIN_PASSWORD_HASH) console.warn(JSON.stringify({ kind: "warn", message: "ADMIN_PASSWORD_HASH no está configurado: el panel no permite iniciar sesión" }));
 
-const gemini = process.env.GEMINI_API_KEY
-  ? createGemini({
-      apiKey: process.env.GEMINI_API_KEY,
-      model: process.env.GEMINI_MODEL || undefined,
-      thinkingLevel: process.env.GEMINI_THINKING_LEVEL || undefined,
-      search: process.env.GEMINI_SEARCH !== "off",
-      timeoutMs: process.env.GEMINI_TIMEOUT_MS ? Number(process.env.GEMINI_TIMEOUT_MS) : undefined,
+// Preguntas libres: OpenAI si hay OPENAI_API_KEY; si no, Gemini si hay GEMINI_API_KEY.
+const env = process.env;
+const gemini = env.OPENAI_API_KEY
+  ? createOpenAI({
+      apiKey: env.OPENAI_API_KEY,
+      model: env.OPENAI_MODEL || undefined,
+      effort: env.OPENAI_REASONING_EFFORT || undefined,
+      search: env.OPENAI_SEARCH !== "off",
+      timeoutMs: env.AI_TIMEOUT_MS ? Number(env.AI_TIMEOUT_MS) : undefined,
     })
-  : undefined;
-console.log(JSON.stringify({ kind: "gemini", enabled: !!gemini, model: gemini ? process.env.GEMINI_MODEL || "gemini-helium" : null, search: !!gemini && process.env.GEMINI_SEARCH !== "off" }));
+  : env.GEMINI_API_KEY
+    ? createGemini({
+        apiKey: env.GEMINI_API_KEY,
+        model: env.GEMINI_MODEL || undefined,
+        thinkingLevel: env.GEMINI_THINKING_LEVEL || undefined,
+        search: env.GEMINI_SEARCH !== "off",
+        timeoutMs: (env.AI_TIMEOUT_MS || env.GEMINI_TIMEOUT_MS) ? Number(env.AI_TIMEOUT_MS || env.GEMINI_TIMEOUT_MS) : undefined,
+      })
+    : undefined;
+console.log(JSON.stringify({
+  kind: "ai",
+  provider: env.OPENAI_API_KEY ? "openai" : env.GEMINI_API_KEY ? "gemini" : null,
+  model: env.OPENAI_API_KEY ? env.OPENAI_MODEL || "gpt-6-luna" : env.GEMINI_API_KEY ? env.GEMINI_MODEL || "gemini-helium" : null,
+}));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { app } = buildApp({
