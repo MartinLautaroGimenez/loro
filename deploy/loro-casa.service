@@ -1,0 +1,22 @@
+[Unit]
+Description=Loro casa (puente Matter)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=loro
+Group=loro
+WorkingDirectory=/opt/loro
+EnvironmentFile=/etc/loro/casa.env
+ExecStart=/usr/bin/npm run -w @loro/casa start
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/loro
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

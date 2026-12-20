@@ -1,0 +1,134 @@
+/**
+ * Conexión con loro-casa. Hay un solo puente: si se conecta otro, reemplaza al anterior.
+ * - Heartbeat: ping cada HEARTBEAT_MS; si no hubo pong desde el ping anterior, se corta.
+ * - Cada activate espera su ack; si no llega en ACK_TIMEOUT_MS falla con error claro.
+ */
+import { randomUUID } from "node:crypto";
+import type { WebSocket } from "ws";
+import { AckMsg, CasaToCloud, parseJson, type EndpointName, type HelloMsg } from "@loro/protocol";
+import type { EventLog } from "./eventlog.ts";
+
+export const HEARTBEAT_MS = 15_000;
+export const ACK_TIMEOUT_MS = 5_000;
+
+export class BridgeError extends Error {
+  constructor(readonly code: "bridge-offline" | "ack-timeout" | "bridge-rejected", detail?: string) {
+    super(detail ?? code);
+  }
+}
+
+interface Waiter {
+  resolve: (a: AckMsg) => void;
+  reject: (e: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+export class BridgeHub {
+  private socket?: WebSocket;
+  private hello?: HelloMsg;
+  private alive = false;
+  private heartbeat?: NodeJS.Timeout;
+  private waiters = new Map<string, Waiter>();
+  connectedAt?: number;
+
+  constructor(
+    private log: EventLog,
+    private opts = { heartbeatMs: HEARTBEAT_MS, ackTimeoutMs: ACK_TIMEOUT_MS },
+  ) {}
+
+  status() {
+    return {
+      connected: !!this.socket && !!this.hello,
+      connectedAt: this.connectedAt ?? null,
+      commissioned: this.hello?.commissioned ?? null,
+      endpoints: this.hello?.endpoints ?? [],
+    };
+  }
+
+  attach(ws: WebSocket): void {
+    if (this.socket) {
+      this.log.add("bridge.replaced");
+      this.socket.close(4000, "replaced");
+    }
+    this.socket = ws;
+    this.hello = undefined;
+    this.alive = true;
+    this.connectedAt = Date.now();
+    this.log.add("bridge.connected");
+
+    ws.on("pong", () => (this.alive = true));
+    ws.on("message", (data) => this.onMessage(ws, data.toString()));
+    ws.on("close", (code) => {
+      if (this.socket !== ws) return;
+      this.socket = undefined;
+      this.hello = undefined;
+      clearInterval(this.heartbeat);
+      this.log.add("bridge.disconnected", { code });
+      for (const [id, w] of this.waiters) {
+        clearTimeout(w.timer);
+        w.reject(new BridgeError("bridge-offline", "el puente se desconectó antes de confirmar"));
+        this.waiters.delete(id);
+      }
+    });
+
+    clearInterval(this.heartbeat);
+    this.heartbeat = setInterval(() => {
+      if (this.socket !== ws) return;
+      if (!this.alive) {
+        this.log.add("bridge.heartbeat-timeout");
+        ws.terminate();
+        return;
+      }
+      this.alive = false;
+      ws.ping();
+    }, this.opts.heartbeatMs);
+    this.heartbeat.unref();
+  }
+
+  private onMessage(ws: WebSocket, raw: string): void {
+    if (ws !== this.socket) return;
+    const msg = parseJson(CasaToCloud, raw);
+    if (!msg) {
+      this.log.add("bridge.bad-message");
+      return;
+    }
+    if (msg.type === "hello") {
+      this.hello = msg;
+      this.log.add("bridge.hello", { endpoints: msg.endpoints, commissioned: msg.commissioned });
+      return;
+    }
+    const w = this.waiters.get(msg.id);
+    if (!w) return; // ack tardío o duplicado: se ignora
+    this.waiters.delete(msg.id);
+    clearTimeout(w.timer);
+    w.resolve(msg);
+  }
+
+  /** Activa un endpoint y espera el ack. Nunca finge éxito. */
+  activate(endpoint: EndpointName, ttlMs: number): Promise<AckMsg & { id: string; sentAt: number }> {
+    const ws = this.socket;
+    if (!ws || !this.hello || ws.readyState !== ws.OPEN) {
+      return Promise.reject(new BridgeError("bridge-offline", "loro-casa no está conectado"));
+    }
+    const id = randomUUID();
+    const sentAt = Date.now();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiters.delete(id);
+        reject(new BridgeError("ack-timeout", "loro-casa no confirmó el evento a tiempo"));
+      }, this.opts.ackTimeoutMs);
+      this.waiters.set(id, {
+        resolve: (a) =>
+          a.ok ? resolve({ ...a, id, sentAt }) : reject(new BridgeError("bridge-rejected", a.error ?? "rechazado")),
+        reject,
+        timer,
+      });
+      ws.send(JSON.stringify({ type: "activate", id, endpoint, expiresAt: sentAt + ttlMs, sentAt }));
+    });
+  }
+
+  close(): void {
+    clearInterval(this.heartbeat);
+    this.socket?.close(1001, "shutdown");
+  }
+}

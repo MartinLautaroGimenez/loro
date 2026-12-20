@@ -1,0 +1,23 @@
+{
+  "name": "loro",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/protocol",
+    "packages/cloud",
+    "packages/casa"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/cloud && tsc -p packages/casa",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/ws": "8.18.2",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}
