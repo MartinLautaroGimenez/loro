@@ -28,6 +28,7 @@ import { createSkillHandler } from "./alexa/skill.ts";
 import type { Asker } from "./alexa/gemini.ts";
 import { Actions } from "./services/actions.ts";
 import { Scheduler } from "./services/scheduler.ts";
+import { Media, MAX_UPLOAD } from "./services/media.ts";
 import { Assistant, type AssistantKeys, type AssistantSettings } from "./alexa/assistant.ts";
 import { registerV1 } from "./api/v1.ts";
 import { registerAdmin } from "./api/admin.ts";
@@ -64,7 +65,8 @@ export function buildApp(cfg: AppConfig) {
   const assistant = new Assistant(cfg.db, cfg.aiKeys ?? {}, cfg.aiDefaults ?? Assistant.defaultsFromEnv({}), cfg.gemini);
   const actions = new Actions(cfg.db, registry, bridge, flows);
   const scheduler = new Scheduler(cfg.db, flows, messages, log, cfg.schedulerMs ?? 15_000);
-  const ctx: Ctx = { db: cfg.db, log, bridge, registry, messages, flows, assistant, actions, scheduler };
+  const media = new Media(cfg.db);
+  const ctx: Ctx = { db: cfg.db, log, bridge, registry, messages, flows, assistant, actions, scheduler, media };
   const verifyAlexa = createAlexaVerifier({ skillId: cfg.skillId, ...cfg.verify });
   const skill = createSkillHandler(messages, flows, log, cfg.gemini || cfg.aiKeys?.openai || cfg.aiKeys?.gemini ? assistant : undefined, actions);
 
@@ -79,6 +81,17 @@ export function buildApp(cfg: AppConfig) {
     } catch {
       done(Object.assign(new Error("JSON inválido"), { statusCode: 400 }), undefined);
     }
+  });
+
+  // Subida de audios (panel): bytes crudos.
+  app.addContentTypeParser("application/octet-stream", { parseAs: "buffer", bodyLimit: MAX_UPLOAD }, (_req, body, done) => done(null, body));
+
+  // Audios propios convertidos: públicos (Alexa los descarga sin autenticación).
+  app.get<{ Params: { file: string } }>("/media/:file", async (req, reply) => {
+    const m = /^([0-9a-f-]{36})\.mp3$/.exec(req.params.file);
+    if (!m) throw new HttpError(404, "not-found", "El audio no existe");
+    const data = await media.data(m[1]!);
+    return reply.header("content-type", "audio/mpeg").header("cache-control", "public, max-age=31536000, immutable").send(data);
   });
 
   app.addHook("onSend", async (req, reply, payload) => {
@@ -141,7 +154,7 @@ export function buildApp(cfg: AppConfig) {
     app.register(fastifyStatic, { root: cfg.panelDir, prefix: "/", wildcard: false, index: ["index.html"] });
   }
   app.setNotFoundHandler((req, reply) => {
-    const isApi = /^\/(v1|admin\/api|alexa|bridge|health)/.test(req.url);
+    const isApi = /^\/(v1|admin\/api|alexa|bridge|health|media)/.test(req.url);
     if (req.method === "GET" && !isApi && cfg.panelDir && existsSync(cfg.panelDir)) {
       return reply.sendFile("index.html");
     }

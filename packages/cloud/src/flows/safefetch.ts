@@ -77,7 +77,7 @@ function checkUrl(raw: string): URL {
 
 export async function safeFetch(
   url: string,
-  init: { method: string; headers?: Record<string, string>; body?: string; timeoutMs: number },
+  init: { method: string; headers?: Record<string, string>; body?: string; timeoutMs: number; maxBytes?: number; raw?: boolean },
 ): Promise<SafeResponse> {
   let current = checkUrl(url);
   let method = init.method;
@@ -109,13 +109,17 @@ export async function safeFetch(
         const { done, value } = await reader.read();
         if (done) break;
         size += value.byteLength;
-        if (size > MAX_BODY) {
+        const max = init.maxBytes ?? MAX_BODY;
+        if (size > max) {
           await reader.cancel();
-          throw new SsrfError("respuesta demasiado grande (máx. 64 KB)");
+          throw new SsrfError(`respuesta demasiado grande (máx. ${Math.round(max / 1024)} KB)`);
         }
         chunks.push(value);
       }
     }
+    const headers0: Record<string, string> = {};
+    res.headers.forEach((v, k) => (headers0[k] = v));
+    if (init.raw) return { status: res.status, headers: headers0, body: Buffer.concat(chunks) };
     const text = Buffer.concat(chunks).toString("utf8");
     let parsed: unknown = text;
     if ((res.headers.get("content-type") ?? "").includes("json")) {

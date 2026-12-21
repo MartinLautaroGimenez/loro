@@ -417,6 +417,12 @@ salidas. **Validar** revisa el Flow; **Guardar** crea una versión nueva;
   **Variable** y **Pedido web**.
 - Sonido y Hablar consecutivos en el mismo parlante se juntan en **un solo anuncio**
   (el timbre: campana + "Hay una persona en la puerta" en una sola activación).
+- **Audio propio:** en Sonido → **MP3 propio** → **Subir audio** (cualquier formato,
+  hasta 15 MB) o pegá un link y tocá **Convertir este link**. Loro lo convierte con
+  ffmpeg al formato que pide Alexa (MP3 MPEG-2, 48 kbps, 24000 Hz, hasta 240 s) y
+  lo sirve en `https://<tu dominio>/media/<id>.mp3`. Si pegás un link sin convertir,
+  el panel avisa cuando el formato no sirve. Si preferís convertirlo vos, Amazon
+  recomienda: `ffmpeg -i entrada -ac 2 -codec:a libmp3lame -b:a 48k -ar 24000 -write_xing 0 salida.mp3`.
 - Question deja la sesión abierta y sigue por `sí`, `no` o `sin_respuesta`.
 - Web Request bloquea IPs privadas, `localhost` y redirecciones hacia ellas.
 - Límites: 100 nodos por Flow, 200 pasos por ejecución, sin ciclos.

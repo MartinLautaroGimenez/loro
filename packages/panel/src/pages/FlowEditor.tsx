@@ -64,7 +64,7 @@ function summary(type: string, d: Data, names: Record<string, string>): { title:
     case "speech": return { title: d.text ? `“${d.text}”` : "Sin texto", sub: spk };
     case "audio": {
       const s = d.sound ? SOUNDS.get(String(d.sound)) : undefined;
-      return { title: s ? s.name : d.url ? String(d.url).split("/").pop() || "MP3" : "Sin sonido", sub: spk };
+      return { title: s ? s.name : d.url ? (/\/media\/[0-9a-f-]{36}\.mp3$/.test(String(d.url)) ? "Audio propio" : String(d.url).split("/").pop() || "MP3") : "Sin sonido", sub: spk };
     }
     case "question": return { title: d.text ? `“${d.text}”` : "Sin pregunta", sub: spk };
     case "routine_trigger": return { title: String(d.trigger || "Elegí una rutina") };
@@ -404,8 +404,102 @@ function SoundPicker({ d, patch, text }: { d: Data; patch: (k: string, v: unknow
           <p className="small muted">Sonidos oficiales de Alexa: no hace falta alojar nada. Tocá ▶ para escucharlos.</p>
         </>
       ) : (
-        text("url", "URL del MP3", "HTTPS, MP3 MPEG-2, 48 kbps, 16000/22050/24000 Hz. Hasta 5 audios y 240 s por respuesta.")
+        <OwnAudio url={String(d.url ?? "")} setUrl={(u) => patch("url", u)} text={text} />
       )}
+    </>
+  );
+}
+
+interface MediaItem { id: string; name: string; bytes: number; seconds: number; created_at: string }
+const mediaUrl = (id: string) => `${location.origin}/media/${id}.mp3`;
+
+/** Audios propios: Loro los convierte al formato que acepta Alexa y los sirve desde /media. */
+function OwnAudio({ url, setUrl, text }: { url: string; setUrl: (u: string) => void; text: (k: string, label: string, hint?: string) => React.ReactNode }) {
+  const [items, setItems] = useState<MediaItem[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [check, setCheck] = useState<{ ok: boolean; reason?: string } | null>(null);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const file = useRef<HTMLInputElement | null>(null);
+  const reload = useCallback(() => api<{ media: MediaItem[] }>("GET", "/admin/api/media").then((r) => setItems(r.media)).catch((e) => setErr(e.message)), []);
+  useEffect(() => { void reload(); return () => audio.current?.pause(); }, [reload]);
+
+  const own = url.startsWith(location.origin + "/media/");
+  useEffect(() => {
+    setCheck(null);
+    if (own || !/^https:\/\/[^/]+\/.+/.test(url)) return;
+    const t = setTimeout(() => {
+      api<{ ok: boolean; reason?: string }>("POST", "/admin/api/media/check", { url }).then(setCheck).catch(() => {});
+    }, 700);
+    return () => clearTimeout(t);
+  }, [url, own]);
+
+  const done = (m: MediaItem) => { setUrl(mediaUrl(m.id)); void reload(); };
+  const upload = async (f: File) => {
+    setErr(null); setBusy("Convirtiendo…");
+    try {
+      const res = await fetch(`/admin/api/media?name=${encodeURIComponent(f.name.replace(/\.[^.]+$/, ""))}`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "x-loro-csrf": "1", "content-type": "application/octet-stream" }, body: f,
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.message ?? `Error ${res.status}`);
+      done(j as MediaItem);
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(null); if (file.current) file.current.value = ""; }
+  };
+  const convertUrl = async () => {
+    setErr(null); setBusy("Descargando y convirtiendo…");
+    try { done(await api<MediaItem>("POST", "/admin/api/media/from-url", { url })); }
+    catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
+  };
+  const remove = async (m: MediaItem) => {
+    if (!confirm(`¿Borrar "${m.name}"? Los Flows que lo usen van a fallar.`)) return;
+    await api("DELETE", `/admin/api/media/${m.id}`).catch((e) => setErr(e.message));
+    void reload();
+  };
+  const play = (id: string) => {
+    audio.current?.pause();
+    if (playing === id) { setPlaying(null); return; }
+    const a = new Audio(mediaUrl(id));
+    a.onended = () => setPlaying(null);
+    audio.current = a; setPlaying(id);
+    void a.play().catch(() => setPlaying(null));
+  };
+
+  return (
+    <>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <input ref={file} type="file" accept="audio/*,video/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); }} />
+        <button className="btn primary" disabled={!!busy} onClick={() => file.current?.click()}>Subir audio</button>
+        {busy && <span className="small muted">{busy}</span>}
+      </div>
+      <p className="small muted">Cualquier formato (MP3, WAV, M4A, OGG…), hasta 15 MB. Loro lo pasa a MP3 MPEG-2 de 48 kbps y 24000 Hz, y corta a 240 s.</p>
+      {items && items.length > 0 && (
+        <div className="sounds" role="listbox" aria-label="Audios subidos">
+          {items.map((m) => {
+            const on = url === mediaUrl(m.id);
+            return (
+              <div key={m.id} role="option" aria-selected={on} className={`snd ${on ? "on" : ""}`} onClick={() => setUrl(mediaUrl(m.id))}>
+                <button className="play" aria-label={playing === m.id ? "Detener" : `Escuchar ${m.name}`} onClick={(e) => { e.stopPropagation(); play(m.id); }}>
+                  {playing === m.id ? "■" : "▶"}
+                </button>
+                <span className="grow">{m.name}</span>
+                <span className="small muted">{Number(m.seconds).toFixed(1)} s</span>
+                <button className="play" aria-label={`Borrar ${m.name}`} title="Borrar" onClick={(e) => { e.stopPropagation(); void remove(m); }}>✕</button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {text("url", "URL del MP3", own ? "Audio convertido por Loro: listo para Alexa." : "O pegá un link HTTPS. Si no está en el formato de Alexa, tocá «Convertir».")}
+      {!own && check && (check.ok
+        ? <p className="small" style={{ color: "var(--green)" }}>✓ El formato es compatible con Alexa.</p>
+        : <p className="small" style={{ color: "#a35a00" }}>⚠ Alexa no lo va a reproducir: {check.reason}.</p>)}
+      {!own && /^https?:\/\/[^/]+\/.+/.test(url) && (
+        <button className="btn" disabled={!!busy} onClick={() => void convertUrl()}>Convertir este link</button>
+      )}
+      {err && <p className="small" style={{ color: "var(--red)" }}>{err}</p>}
     </>
   );
 }

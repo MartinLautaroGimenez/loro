@@ -310,6 +310,29 @@ export function registerAdmin(
       return { ok: true, messageId: m.id };
     });
 
+    // ---- audios propios (convertidos al formato de Alexa)
+    r.get("/admin/api/media", async () => ({ media: await ctx.media.list() }));
+    r.post<{ Querystring: { name?: string } }>("/admin/api/media", async (req) => {
+      if (!Buffer.isBuffer(req.body)) throw new HttpError(415, "bad-type", "Mandá el archivo como application/octet-stream");
+      const m = await ctx.media.add(String(req.query.name ?? "audio"), req.body);
+      ctx.log.add("media.added", { id: m.id, seconds: m.seconds, bytes: m.bytes });
+      return m;
+    });
+    r.post("/admin/api/media/from-url", async (req) => {
+      const b = parse(z.object({ url: z.url({ protocol: /^https?$/ }).max(2000), name: z.string().trim().max(80).optional() }), req.body);
+      const m = await ctx.media.addFromUrl(b.url, b.name);
+      ctx.log.add("media.added", { id: m.id, seconds: m.seconds, bytes: m.bytes, fromUrl: true });
+      return m;
+    });
+    r.post("/admin/api/media/check", async (req) => {
+      const b = parse(z.object({ url: z.url({ protocol: /^https$/ }).max(2000) }), req.body);
+      return ctx.media.check(b.url);
+    });
+    r.delete<{ Params: { id: string } }>("/admin/api/media/:id", async (req, reply) => {
+      await ctx.media.remove(req.params.id);
+      return ok(reply);
+    });
+
     // ---- log
     r.get<{ Querystring: { before?: string; limit?: string } }>("/admin/api/events", async (req) => ({
       events: await ctx.log.list(Number(req.query.limit ?? 100), req.query.before ? Number(req.query.before) : undefined),

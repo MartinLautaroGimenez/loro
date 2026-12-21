@@ -1,6 +1,7 @@
 import type { Assistant } from "./alexa/assistant.ts";
 import type { Actions } from "./services/actions.ts";
 import type { Scheduler } from "./services/scheduler.ts";
+import type { Media } from "./services/media.ts";
 import type { BridgeHub } from "./bridge.ts";
 import type { Db } from "./db/pool.ts";
 import type { EventLog } from "./eventlog.ts";
@@ -18,4 +19,5 @@ export interface Ctx {
   assistant: Assistant;
   actions: Actions;
   scheduler: Scheduler;
+  media: Media;
 }
