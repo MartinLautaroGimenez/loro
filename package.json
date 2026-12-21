@@ -14,7 +14,7 @@
   "scripts": {
     "typecheck": "tsc -p packages/protocol && tsc -p packages/cloud && tsc -p packages/casa && tsc -p packages/panel",
     "test": "vitest run",
-    "build": "npm run -w @loro/panel build"
+    "build": "node scripts/ensure-ffmpeg.mjs && npm run -w @loro/panel build"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

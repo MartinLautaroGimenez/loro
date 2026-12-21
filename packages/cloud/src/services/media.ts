@@ -5,6 +5,10 @@
  */
 import { spawn } from "node:child_process";
 import ffmpegPath from "ffmpeg-static";
+import { existsSync } from "node:fs";
+
+/** ¿Está el binario de ffmpeg? (lo descarga el script de instalación de ffmpeg-static) */
+export const ffmpegReady = (): boolean => !!ffmpegPath && existsSync(ffmpegPath as unknown as string);
 import type { Db } from "../db/pool.ts";
 import { HttpError, notFound } from "../http/errors.ts";
 import { safeFetch, SsrfError } from "../flows/safefetch.ts";
@@ -16,7 +20,7 @@ const BITRATE = 48_000;
 export interface MediaRow { id: string; name: string; bytes: number; seconds: number; created_at: Date }
 
 export function convert(input: Buffer, timeoutMs = 60_000): Promise<Buffer> {
-  if (!ffmpegPath) return Promise.reject(new HttpError(500, "no-ffmpeg", "ffmpeg no está disponible en el servidor"));
+  if (!ffmpegReady()) return Promise.reject(new HttpError(500, "no-ffmpeg", "ffmpeg no está disponible en el servidor"));
   return new Promise((resolve, reject) => {
     const p = spawn(ffmpegPath as unknown as string, [
       "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-t", String(MAX_SECONDS), "-vn",

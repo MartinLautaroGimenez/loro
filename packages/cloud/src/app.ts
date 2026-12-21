@@ -125,7 +125,7 @@ export function buildApp(cfg: AppConfig) {
   app.get("/health", async (_req, reply) => {
     const db = await cfg.db.query("SELECT 1").then(() => true, () => false);
     const b = bridge.status();
-    return reply.code(db ? 200 : 503).send({ ok: db, db, bridge: { connected: b.connected, commissioned: b.commissioned } });
+    return reply.code(db ? 200 : 503).send({ ok: db, db, bridge: { connected: b.connected, commissioned: b.commissioned }, ffmpeg: ffmpegReady() });
   });
 
   const rate = cfg.rate ?? { perTokenPerMin: 60, burst: 20 };
