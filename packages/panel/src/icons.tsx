@@ -12,6 +12,7 @@ const PATHS: Record<string, React.ReactNode> = {
   play: <><rect {...P} x="2.5" y="4" width="15" height="12" rx="2" /><path {...P} d="M6 8l3 2-3 2M11 12h3" /></>,
   guide: <><path {...P} d="M10 5c-2-1.5-4.5-1.5-7-1v12c2.5-.5 5-.5 7 1 2-1.5 4.5-1.5 7-1V4c-2.5-.5-5-.5-7 1z" /><path {...P} d="M10 5v12" /></>,
   logout: <><path {...P} d="M8 3H4v14h4" /><path {...P} d="M12 6l4 4-4 4M16 10H8" /></>,
+  assistant: <><path {...P} d="M4 4h12a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 14h-6l-4 3v-3H4a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 4 4z" /><path {...P} d="M7 9h0M10 9h0M13 9h0" /></>,
   menu: <path {...P} d="M3 5h14M3 10h14M3 15h14" />,
   close: <path {...P} d="M5 5l10 10M15 5L5 15" />,
 };

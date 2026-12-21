@@ -125,3 +125,36 @@ describe("skill con Gemini", () => {
     expect(r.response.shouldEndSession).toBe(false);
   });
 });
+
+describe("panel: asistente", () => {
+  let env: Env | undefined;
+  const fake: Asker = { async ask(q) { return `eco ${q}`; } };
+  beforeAll(async () => { env = await startEnv("t_assistant_admin", { gemini: fake }); });
+  afterAll(async () => { await env?.close(); });
+
+  it("ajustes, prueba, sonido de aviso y apagado", async () => {
+    const g = await env!.admin("GET", "/admin/api/assistant");
+    expect(g.status).toBe(200);
+    expect(g.json.settings.enabled).toBe(true);
+    expect(g.json.active).toEqual({ provider: "test", model: "test" });
+
+    expect((await env!.admin("PUT", "/admin/api/assistant", { timeoutMs: 100 })).status).toBe(400);
+    expect((await env!.admin("PUT", "/admin/api/assistant", { cue: "no/existe" })).status).toBe(400);
+    const put = await env!.admin("PUT", "/admin/api/assistant", { followUp: "¿Otra?", cue: "alarms/beeps_and_bloops/bell_01" });
+    expect(put.json.settings.followUp).toBe("¿Otra?");
+
+    const t = await env!.admin("POST", "/admin/api/assistant/ask", { question: "hola" });
+    expect(t.json.answer).toBe("eco hola");
+
+    const r = await env!.alexa({ type: "IntentRequest", intent: { name: "QueIntent", slots: { consulta: { name: "consulta", value: "hora es" } } } }, "amzn1.ask.device.H");
+    expect(ssmlOf(r)).toBe('<speak>eco qué hora es ¿Otra? <audio src="soundbank://soundlibrary/alarms/beeps_and_bloops/bell_01"/></speak>');
+
+    await env!.admin("PUT", "/admin/api/assistant", { enabled: false });
+    const off = await env!.launch("amzn1.ask.device.H");
+    expect(off.response.shouldEndSession).toBe(true);
+    expect((await env!.admin("POST", "/admin/api/assistant/ask", { question: "hola" })).status).toBe(409);
+
+    const model = await env!.admin("GET", "/admin/api/assistant/interaction-model");
+    expect(model.json.interactionModel.languageModel.invocationName).toBe("mi loro");
+  });
+});

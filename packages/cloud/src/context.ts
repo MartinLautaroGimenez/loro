@@ -1,3 +1,4 @@
+import type { Assistant } from "./alexa/assistant.ts";
 import type { BridgeHub } from "./bridge.ts";
 import type { Db } from "./db/pool.ts";
 import type { EventLog } from "./eventlog.ts";
@@ -12,4 +13,5 @@ export interface Ctx {
   registry: Registry;
   messages: Messages;
   flows: FlowEngine;
+  assistant: Assistant;
 }

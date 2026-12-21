@@ -12,7 +12,9 @@ import type { EventLog } from "../eventlog.ts";
 import type { Messages } from "../services/messages.ts";
 import type { AlexaEnvelope } from "./verify.ts";
 import { emptyResponse, speak, speakAndClose, buildSsml } from "./response.ts";
-import { GeminiError, type Asker, type Turn } from "./gemini.ts";
+import { soundbankUrl } from "@loro/protocol/sounds";
+import { GeminiError, type Turn } from "./gemini.ts";
+import type { ActiveAssistant } from "./assistant.ts";
 
 export const NO_MESSAGE_TEXT = "No hay mensajes.";
 const NOT_PAIRED_TEXT = "Este dispositivo todavía no está asociado a ningún parlante de Loro.";
@@ -51,9 +53,12 @@ const MAX_HISTORY = 3;
 
 export const GREETING = "Hola. ¿Qué querés saber?";
 const REPROMPT = "Preguntame lo que quieras, o decí listo para terminar.";
-const FOLLOW_UP = "¿Algo más?";
 
-export function createSkillHandler(messages: Messages, flows: AnswerSink, log: EventLog, gemini?: Asker) {
+export interface AssistantSource {
+  active(): Promise<ActiveAssistant | undefined>;
+}
+
+export function createSkillHandler(messages: Messages, flows: AnswerSink, log: EventLog, assistant?: AssistantSource) {
   const chat = (history: Turn[]) => ({ loroChat: history.slice(-MAX_HISTORY) });
   const listen = (text: string, history: Turn[] = []) => speak([{ text }], { keepOpen: true, reprompt: [{ text: REPROMPT }], session: chat(history) });
 
@@ -63,6 +68,8 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
     const locale = env.request?.locale;
     const tag = deviceId?.slice(-8) ?? null;
     const attrs = env.session?.attributes ?? {};
+    const ai = await assistant?.active().catch(() => undefined);
+    const gemini = ai?.asker;
 
     if (type === "LaunchRequest") {
       if (!deviceId) return speakAndClose({ text: NO_MESSAGE_TEXT });
@@ -125,15 +132,16 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
         const started = Date.now();
         try {
           const answer = await gemini.ask(question, history);
-          log.add("alexa.ask", { device: tag, ok: true, ms: Date.now() - started, chars: answer.length, ...(gemini.searchRejected ? { searchRejected: gemini.searchRejected } : {}) });
-          return speak([{ text: answer }, { text: FOLLOW_UP }], {
+          log.add("alexa.ask", { device: tag, provider: ai!.provider, ok: true, ms: Date.now() - started, chars: answer.length, ...(gemini.searchRejected ? { searchRejected: gemini.searchRejected } : {}) });
+          const cue = ai!.settings.cue;
+          return speak([{ text: answer }, { text: ai!.settings.followUp }, ...(cue ? [{ audioUrl: soundbankUrl(cue) }] : [])], {
             keepOpen: true,
             reprompt: [{ text: REPROMPT }],
             session: chat([...history, { q: question, a: answer.slice(0, 600) }]),
           });
         } catch (e) {
           const kind = e instanceof GeminiError ? e.kind : "error";
-          log.add("alexa.ask", { device: tag, ok: false, ms: Date.now() - started, error: kind, detail: (e as Error).message.slice(0, 120) }, "warn");
+          log.add("alexa.ask", { device: tag, provider: ai!.provider, ok: false, ms: Date.now() - started, error: kind, detail: (e as Error).message.slice(0, 120) }, "warn");
           const text = kind === "timeout" ? "La respuesta tardó demasiado. Probá de nuevo." : "No pude buscar la respuesta en este momento. Probá de nuevo en un rato.";
           return listen(text, history);
         }

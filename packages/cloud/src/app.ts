@@ -26,6 +26,7 @@ import { FlowEngine } from "./flows/engine.ts";
 import { AlexaVerifyError, createAlexaVerifier, type VerifyOptions } from "./alexa/verify.ts";
 import { createSkillHandler } from "./alexa/skill.ts";
 import type { Asker } from "./alexa/gemini.ts";
+import { Assistant, type AssistantKeys, type AssistantSettings } from "./alexa/assistant.ts";
 import { registerV1 } from "./api/v1.ts";
 import { registerAdmin } from "./api/admin.ts";
 import type { Ctx } from "./context.ts";
@@ -34,7 +35,10 @@ export interface AppConfig {
   db: Db;
   bridgeToken: string;
   skillId: string;
-  /** Preguntas libres en la skill. Sin esto, la skill solo entrega mensajes. */
+  /** Claves de IA (de variables de entorno) para las preguntas libres en la skill. */
+  aiKeys?: AssistantKeys;
+  aiDefaults?: AssistantSettings;
+  /** Solo pruebas: proveedor falso para las preguntas libres. */
   gemini?: Asker;
   adminPasswordHash?: string;
   panelDir?: string;
@@ -54,9 +58,10 @@ export function buildApp(cfg: AppConfig) {
   bridge.setSpecsProvider(() => registry.endpointSpecs());
   const messages = new Messages(cfg.db, bridge, registry, log);
   const flows = new FlowEngine(cfg.db, messages, bridge, registry, log, { pollMs: cfg.flowPollMs ?? 500 });
-  const ctx: Ctx = { db: cfg.db, log, bridge, registry, messages, flows };
+  const assistant = new Assistant(cfg.db, cfg.aiKeys ?? {}, cfg.aiDefaults ?? Assistant.defaultsFromEnv({}), cfg.gemini);
+  const ctx: Ctx = { db: cfg.db, log, bridge, registry, messages, flows, assistant };
   const verifyAlexa = createAlexaVerifier({ skillId: cfg.skillId, ...cfg.verify });
-  const skill = createSkillHandler(messages, flows, log, cfg.gemini);
+  const skill = createSkillHandler(messages, flows, log, cfg.gemini || cfg.aiKeys?.openai || cfg.aiKeys?.gemini ? assistant : undefined);
 
   app.register(fastifyCookie);
 

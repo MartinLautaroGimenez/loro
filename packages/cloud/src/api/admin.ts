@@ -12,6 +12,11 @@ import type { Ctx } from "../context.ts";
 import { SpeakerCreate, SpeakerUpdate, TriggerCreate, TriggerUpdate, VOICES, speakerEndpoint, triggerEndpoint } from "../services/registry.ts";
 import { HANDLES, MAX_NODES, MAX_STEPS } from "../flows/schema.ts";
 import { RunVariables } from "../flows/engine.ts";
+import { readFile } from "node:fs/promises";
+import { AssistantSettings } from "../alexa/assistant.ts";
+import { GeminiError } from "../alexa/gemini.ts";
+
+const MODEL_FILE = new URL("../../../../docs/alexa-modelo-interaccion.json", import.meta.url);
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const r = schema.safeParse(body ?? {});
@@ -184,6 +189,52 @@ export function registerAdmin(
       await ctx.db.query(`DELETE FROM variables WHERE key = $1`, [req.params.key]);
       return ok(reply);
     });
+
+    // ---- asistente (preguntas libres)
+    r.get("/admin/api/assistant", async () => {
+      const a = ctx.assistant;
+      const settings = await a.settings();
+      const active = await a.active();
+      const stats = (await ctx.db.query(
+        `SELECT count(*)::int AS total,
+                count(*) FILTER (WHERE data->>'ok' = 'true')::int AS ok,
+                round(avg((data->>'ms')::numeric) FILTER (WHERE data->>'ok' = 'true'))::int AS avg_ms,
+                round(percentile_cont(0.9) WITHIN GROUP (ORDER BY (data->>'ms')::numeric))::int AS p90_ms,
+                max((data->>'ms')::int) AS max_ms
+           FROM event_log WHERE kind = 'alexa.ask' AND at > now() - interval '7 days'`,
+      )).rows[0];
+      const recent = (await ctx.db.query(
+        `SELECT id, at, level, kind, data FROM event_log
+          WHERE kind IN ('alexa.ask', 'alexa.session-ended', 'assistant.test') ORDER BY id DESC LIMIT 15`,
+      )).rows;
+      return {
+        settings,
+        keys: a.keysConfigured(),
+        wouldUse: a.pick(settings),
+        active: active ? { provider: active.provider, model: active.model } : null,
+        stats,
+        recent,
+      };
+    });
+    r.put("/admin/api/assistant", async (req) => ({ settings: await ctx.assistant.save(parse(AssistantSettings.partial().strict(), req.body)) }));
+    r.post("/admin/api/assistant/ask", async (req) => {
+      const { question } = parse(z.object({ question: z.string().trim().min(2).max(300) }), req.body);
+      const active = await ctx.assistant.active();
+      if (!active) throw new HttpError(409, "assistant-off", "El asistente está apagado o falta la clave del proveedor elegido");
+      const started = Date.now();
+      try {
+        const answer = await active.asker.ask(question);
+        const ms = Date.now() - started;
+        ctx.log.add("assistant.test", { provider: active.provider, ok: true, ms, chars: answer.length });
+        return { answer, ms, provider: active.provider, model: active.model };
+      } catch (e) {
+        const ms = Date.now() - started;
+        const detail = (e as Error).message.slice(0, 120);
+        ctx.log.add("assistant.test", { provider: active.provider, ok: false, ms, error: e instanceof GeminiError ? e.kind : "error", detail }, "warn");
+        throw new HttpError(502, "assistant-failed", `No respondió (${detail}) en ${ms} ms`);
+      }
+    });
+    r.get("/admin/api/assistant/interaction-model", async () => JSON.parse(await readFile(MODEL_FILE, "utf8")));
 
     // ---- log
     r.get<{ Querystring: { before?: string; limit?: string } }>("/admin/api/events", async (req) => ({

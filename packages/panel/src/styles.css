@@ -198,3 +198,8 @@ a.card:hover { border-color: var(--leaf); }
   .grid.cols .card { padding: 12px; }
   .stat { font-size: 1.6rem; }
 }
+
+/* Casillas con texto (Asistente) */
+.check { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; margin: 6px 0 14px; font-weight: 600; font-size: 0.9rem; }
+.check input[type=checkbox] { width: auto; flex: none; margin: 0; transform: translateY(1px); accent-color: var(--green); }
+.check small { font-weight: 400; flex-basis: 100%; padding-left: 22px; }

@@ -228,6 +228,17 @@ account linking (no hace falta: el `deviceId` alcanza para saber qué Echo es).
 Prueba: "**Alexa, abre mi loro**" → tiene que decir "Este dispositivo todavía
 no está asociado…" o "No hay mensajes." y cerrarse.
 
+### Panel: página Asistente
+
+En el panel, **Dispositivos → Asistente** muestra qué proveedor está activo y
+permite probar preguntas sin Alexa. También ajusta proveedor, modelo, búsqueda
+web, tiempo máximo, la frase después de cada respuesta y un sonido de "sigo
+escuchando". Muestra la demora de las últimas preguntas y por qué terminó cada
+conversación, y copia el modelo de interacción para la consola de Alexa. Las
+claves de API no se cargan ahí: solo en las Variables de Railway. Los ajustes
+del panel reemplazan a `OPENAI_MODEL`, `GEMINI_MODEL`, `OPENAI_SEARCH`,
+`GEMINI_SEARCH` y `AI_TIMEOUT_MS`.
+
 ### Preguntas libres con OpenAI (opcional)
 
 Con `OPENAI_API_KEY` cargada, "mi loro" responde preguntas con la API de OpenAI
