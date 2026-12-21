@@ -28,7 +28,7 @@ import { createSkillHandler } from "./alexa/skill.ts";
 import type { Asker } from "./alexa/gemini.ts";
 import { Actions } from "./services/actions.ts";
 import { Scheduler } from "./services/scheduler.ts";
-import { Media, MAX_UPLOAD } from "./services/media.ts";
+import { Media, MAX_UPLOAD, ffmpegReady } from "./services/media.ts";
 import { Assistant, type AssistantKeys, type AssistantSettings } from "./alexa/assistant.ts";
 import { registerV1 } from "./api/v1.ts";
 import { registerAdmin } from "./api/admin.ts";
