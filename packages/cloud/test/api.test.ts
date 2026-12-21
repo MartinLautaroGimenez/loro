@@ -206,6 +206,6 @@ describe("panel", () => {
   it("/health informa base y puente", async () => {
     env = await startEnv("t_health");
     const r = await (await fetch(env.base + "/health")).json();
-    expect(r).toEqual({ ok: true, db: true, bridge: { connected: true, commissioned: true } });
+    expect(r).toEqual({ ok: true, db: true, bridge: { connected: true, commissioned: true }, ffmpeg: true });
   });
 });
