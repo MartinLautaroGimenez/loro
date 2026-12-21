@@ -13,8 +13,18 @@ export interface Turn {
   a: string;
 }
 
+export interface Usage {
+  inputTokens: number;
+  outputTokens: number;
+  searches: number;
+}
+export interface AskResult {
+  text: string;
+  usage?: Usage;
+}
+
 export interface Asker {
-  ask(question: string, history?: Turn[]): Promise<string>;
+  ask(question: string, history?: Turn[]): Promise<string | AskResult>;
   /** Último rechazo de la búsqueda de Google, si lo hubo (para el registro). */
   readonly searchRejected?: string;
 }
@@ -34,11 +44,13 @@ export interface GeminiOptions {
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
   now?: () => Date;
+  /** Datos fijos de la casa que el asistente puede usar. */
+  memory?: string;
 }
 
 const MAX_ANSWER_CHARS = 1200;
 
-export function systemInstruction(now: Date, search: boolean): string {
+export function systemInstruction(now: Date, search: boolean, memory?: string): string {
   const fecha = now.toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", dateStyle: "full", timeStyle: "short" });
   return [
     "Sos Loro, un asistente de voz en un parlante Echo de una casa en Argentina.",
@@ -49,6 +61,9 @@ export function systemInstruction(now: Date, search: boolean): string {
       ? "Para datos actuales (programas de TV, resultados, noticias, clima) buscá en internet y respondé con lo que encuentres, sin leer enlaces ni nombres de páginas."
       : "Si te piden algo en tiempo real que no podés saber (clima de hoy, resultados, noticias recientes), decilo en una oración.",
     `Fecha y hora actuales: ${fecha}.`,
+    ...(memory?.trim()
+      ? [`Datos de la casa que te dio el dueño (usalos solo si vienen al caso, no los repitas sin que te pregunten): ${memory.trim()}`]
+      : []),
   ].join(" ");
 }
 
@@ -108,7 +123,7 @@ export function createGemini(opts: GeminiOptions): Asker {
         },
         body: JSON.stringify({
           model,
-          system_instruction: systemInstruction(clock(), search),
+          system_instruction: systemInstruction(clock(), search, opts.memory),
           input: buildInput(question, history),
           ...(search ? { tools: [{ type: "google_search" }] } : {}),
           generation_config: { thinking_level: opts.thinkingLevel ?? "minimal", max_output_tokens: 400 },
@@ -141,9 +156,23 @@ export function createGemini(opts: GeminiOptions): Asker {
         res = await call(question, history, false, signal);
       }
       if (!res.ok) throw await failure(res);
-      const text = forSpeech(extractText(await res.json().catch(() => null)));
+      const body = (await res.json().catch(() => null)) as {
+        usage?: { total_input_tokens?: number; total_output_tokens?: number; total_thought_tokens?: number };
+        steps?: Array<{ type?: string }>;
+      } | null;
+      const text = forSpeech(extractText(body));
       if (!text) throw new GeminiError("empty");
-      return text;
+      const u = body?.usage;
+      return {
+        text,
+        usage: u
+          ? {
+              inputTokens: u.total_input_tokens ?? 0,
+              outputTokens: (u.total_output_tokens ?? 0) + (u.total_thought_tokens ?? 0),
+              searches: (body?.steps ?? []).filter((st) => st.type === "google_search_call").length,
+            }
+          : undefined,
+      };
     },
     get searchRejected() {
       return searchRejected;

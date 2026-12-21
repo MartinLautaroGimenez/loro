@@ -239,6 +239,26 @@ claves de API no se cargan ahí: solo en las Variables de Railway. Los ajustes
 del panel reemplazan a `OPENAI_MODEL`, `GEMINI_MODEL`, `OPENAI_SEARCH`,
 `GEMINI_SEARCH` y `AI_TIMEOUT_MS`.
 
+### Más funciones del panel
+
+- **Asistente → Memoria de la casa:** datos fijos que el asistente usa para responder. Se mandan al
+  proveedor en cada pregunta, así que no pongas contraseñas importantes.
+- **Asistente → Acciones por voz:** frases que disparan un Routine Trigger o un Flow, sin IA y sin costo.
+  Por ejemplo: "Alexa, pídele a mi loro que prenda la luz del patio". Coinciden por palabras clave,
+  los verbos se igualan (prende = enciende) y por defecto piden confirmación con sí o no.
+- **Asistente → Límites:** máximo de preguntas por día y gasto estimado por mes. El costo se estima
+  con los precios publicados de `gpt-6-luna`.
+- **Horarios:** corren un Flow ciertos días a cierta hora (hora de Argentina).
+- **Speakers → No molestar:** una franja horaria por Speaker. Los avisos se guardan y se dicen juntos
+  al terminar, o se descartan. Las preguntas de un Flow no se hacen.
+- **Historial:** los anuncios de los últimos 30 días, con su estado y un botón **Repetir**.
+- **Conectar:** atajos para iPhone y Android, y webhooks. `POST /v1/hook/<flow>` con cualquier JSON;
+  en el Flow, los campos se leen como `{{hook.campo}}`. El token va siempre en el header.
+- **Flows → Nuevo flow:** plantillas de timbre, recordatorio, pregunta sí o no y aviso por webhook.
+
+Después de actualizar, copiá de nuevo el modelo de interacción (Asistente → **Copiar JSON**) y pegalo
+en la consola de Alexa: se agregaron los intents de acciones.
+
 ### Preguntas libres con OpenAI (opcional)
 
 Con `OPENAI_API_KEY` cargada, "mi loro" responde preguntas con la API de OpenAI

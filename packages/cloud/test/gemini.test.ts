@@ -15,7 +15,7 @@ describe("cliente de Gemini", () => {
         return new Response(JSON.stringify(okBody("**Buenos Aires** es la capital.")), { status: 200 });
       }) as typeof fetch,
     });
-    const answer = await g.ask("cuál es la capital", [{ q: "hola", a: "hola" }]);
+    const answer = ((await g.ask("cuál es la capital", [{ q: "hola", a: "hola" }])) as any).text;
     expect(answer).toBe("Buenos Aires es la capital.");
     expect(seen!.url).toBe(GEMINI_URL);
     const h = seen!.init.headers as Record<string, string>;
@@ -59,9 +59,9 @@ describe("cliente de Gemini", () => {
           : new Response(JSON.stringify(okBody("sin búsqueda")));
       }) as typeof fetch,
     });
-    expect(await g.ask("a")).toBe("sin búsqueda");
+    expect(((await g.ask("a")) as any).text).toBe("sin búsqueda");
     expect(g.searchRejected).toBe("http: 429 quota_exceeded");
-    expect(await g.ask("b")).toBe("sin búsqueda");
+    expect(((await g.ask("b")) as any).text).toBe("sin búsqueda");
     expect(bodies.map((b) => !!b.tools)).toEqual([true, false, false]);
   });
 

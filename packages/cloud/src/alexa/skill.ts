@@ -14,7 +14,8 @@ import type { AlexaEnvelope } from "./verify.ts";
 import { emptyResponse, speak, speakAndClose, buildSsml } from "./response.ts";
 import { soundbankUrl } from "@loro/protocol/sounds";
 import { GeminiError, type Turn } from "./gemini.ts";
-import type { ActiveAssistant } from "./assistant.ts";
+import { LimitError, type ActiveAssistant, type Answered } from "./assistant.ts";
+import type { Action } from "../services/actions.ts";
 
 export const NO_MESSAGE_TEXT = "No hay mensajes.";
 const NOT_PAIRED_TEXT = "Este dispositivo todavía no está asociado a ningún parlante de Loro.";
@@ -30,6 +31,8 @@ interface QuestionSession {
   loroNodeId?: string;
   /** Modo conversación con Gemini: últimas preguntas y respuestas. */
   loroChat?: Turn[];
+  /** Acción esperando confirmación (sí/no). */
+  loroAction?: string;
 }
 
 /**
@@ -48,6 +51,14 @@ export const ASK_INTENTS: Record<string, string> = {
   DondeIntent: "dónde",
   CuantoIntent: "cuánto",
 };
+/** Intents de acción ("prende la luz del patio"): el verbo se vuelve a anteponer. */
+export const ACTION_INTENTS: Record<string, string> = {
+  PrenderIntent: "prender",
+  ApagarIntent: "apagar",
+  ActivarIntent: "activar",
+  AbrirIntent: "abrir",
+  CerrarIntent: "cerrar",
+};
 export const ASK_SLOT = "consulta";
 const MAX_HISTORY = 3;
 
@@ -56,9 +67,15 @@ const REPROMPT = "Preguntame lo que quieras, o decí listo para terminar.";
 
 export interface AssistantSource {
   active(): Promise<ActiveAssistant | undefined>;
+  answer(active: ActiveAssistant, question: string, history?: Turn[]): Promise<Answered>;
+}
+export interface ActionSource {
+  match(text: string): Promise<Action | undefined>;
+  get(id: string): Promise<Action>;
+  run(a: Action, source: string): Promise<void>;
 }
 
-export function createSkillHandler(messages: Messages, flows: AnswerSink, log: EventLog, assistant?: AssistantSource) {
+export function createSkillHandler(messages: Messages, flows: AnswerSink, log: EventLog, assistant?: AssistantSource, actions?: ActionSource) {
   const chat = (history: Turn[]) => ({ loroChat: history.slice(-MAX_HISTORY) });
   const listen = (text: string, history: Turn[] = []) => speak([{ text }], { keepOpen: true, reprompt: [{ text: REPROMPT }], session: chat(history) });
 
@@ -125,23 +142,75 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
       }
       const history = Array.isArray(attrs.loroChat) ? attrs.loroChat.filter((t) => typeof t?.q === "string" && typeof t?.a === "string") : [];
 
-      if (gemini && intent && intent in ASK_INTENTS) {
+      const followUp = (lead: string) =>
+        ai
+          ? speak([{ text: `${lead} ${ai.settings.followUp}` }, ...(ai.settings.cue ? [{ audioUrl: soundbankUrl(ai.settings.cue) }] : [])], {
+              keepOpen: true, reprompt: [{ text: REPROMPT }], session: chat(history),
+            })
+          : speakAndClose({ text: lead });
+
+      const runAction = async (a: Action) => {
+        try {
+          await actions!.run(a, `alexa:${tag ?? "?"}`);
+          log.add("alexa.action", { device: tag, action: a.name, ok: true });
+          return followUp("Listo.");
+        } catch (e) {
+          log.add("alexa.action", { device: tag, action: a.name, ok: false, detail: (e as Error).message.slice(0, 120) }, "warn");
+          return followUp("No pude hacerlo. Fijate en el panel de Loro.");
+        }
+      };
+
+      if (attrs.loroAction && actions && (intent === "AMAZON.YesIntent" || intent === "AMAZON.NoIntent")) {
+        if (intent === "AMAZON.NoIntent") return followUp("Bueno, no hago nada.");
+        const a = await actions.get(attrs.loroAction).catch(() => undefined);
+        return a ? runAction(a) : followUp("Esa acción ya no existe.");
+      }
+
+      const isAsk = !!intent && intent in ASK_INTENTS;
+      const isAct = !!intent && intent in ACTION_INTENTS;
+      if ((isAsk && (gemini || actions)) || isAct) {
         const value = env.request?.intent?.slots?.[ASK_SLOT]?.value?.trim() ?? "";
-        if (!value) return listen("No escuché la pregunta. ¿Qué querés saber?", history);
-        const question = `${ASK_INTENTS[intent]} ${value}`.trim();
+        if (!value) return gemini ? listen("No escuché la pregunta. ¿Qué querés saber?", history) : speakAndClose({ text: "No escuché bien." });
+        const question = `${isAct ? ACTION_INTENTS[intent!] : ASK_INTENTS[intent!]} ${value}`.trim();
+
+        const act = await actions?.match(question).catch(() => undefined);
+        if (act) {
+          if (!act.confirm) return runAction(act);
+          log.add("alexa.action", { device: tag, action: act.name, asked: true });
+          const ask = `¿${act.name.charAt(0).toUpperCase()}${act.name.slice(1)}?`;
+          return speak([{ text: ask }], {
+            keepOpen: true,
+            reprompt: [{ text: `${ask} Decí sí o no.` }],
+            session: { ...chat(history), loroAction: act.id },
+          });
+        }
+        if (isAct || !gemini || !ai) {
+          log.add("alexa.action", { device: tag, ok: false, detail: "sin acción" });
+          return gemini ? listen("No tengo ninguna acción para eso. ¿Algo más?", history) : speakAndClose({ text: "No tengo ninguna acción para eso." });
+        }
+
         const started = Date.now();
         try {
-          const answer = await gemini.ask(question, history);
-          log.add("alexa.ask", { device: tag, provider: ai!.provider, ok: true, ms: Date.now() - started, chars: answer.length, ...(gemini.searchRejected ? { searchRejected: gemini.searchRejected } : {}) });
-          const cue = ai!.settings.cue;
-          return speak([{ text: answer }, { text: ai!.settings.followUp }, ...(cue ? [{ audioUrl: soundbankUrl(cue) }] : [])], {
+          const r = await assistant!.answer(ai, question, history);
+          log.add("alexa.ask", {
+            device: tag, provider: r.provider, ok: true, ms: r.ms, chars: r.text.length,
+            ...(r.usage ? { tokensIn: r.usage.inputTokens, tokensOut: r.usage.outputTokens, searches: r.usage.searches } : {}),
+            ...(r.costUsd != null ? { costUsd: Number(r.costUsd.toFixed(6)) } : {}),
+            ...(gemini.searchRejected ? { searchRejected: gemini.searchRejected } : {}),
+          });
+          const cue = ai.settings.cue;
+          return speak([{ text: r.text }, { text: ai.settings.followUp }, ...(cue ? [{ audioUrl: soundbankUrl(cue) }] : [])], {
             keepOpen: true,
             reprompt: [{ text: REPROMPT }],
-            session: chat([...history, { q: question, a: answer.slice(0, 600) }]),
+            session: chat([...history, { q: question, a: r.text.slice(0, 600) }]),
           });
         } catch (e) {
+          if (e instanceof LimitError) {
+            log.add("alexa.ask", { device: tag, provider: ai.provider, ok: false, error: "limit", detail: e.limit }, "warn");
+            return speakAndClose({ text: e.limit === "daily" ? "Llegaste al límite de preguntas de hoy." : "Llegaste al gasto máximo del mes para las preguntas." });
+          }
           const kind = e instanceof GeminiError ? e.kind : "error";
-          log.add("alexa.ask", { device: tag, provider: ai!.provider, ok: false, ms: Date.now() - started, error: kind, detail: (e as Error).message.slice(0, 120) }, "warn");
+          log.add("alexa.ask", { device: tag, provider: ai.provider, ok: false, ms: Date.now() - started, error: kind, detail: (e as Error).message.slice(0, 120) }, "warn");
           const text = kind === "timeout" ? "La respuesta tardó demasiado. Probá de nuevo." : "No pude buscar la respuesta en este momento. Probá de nuevo en un rato.";
           return listen(text, history);
         }

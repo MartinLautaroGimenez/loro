@@ -26,6 +26,8 @@ import { FlowEngine } from "./flows/engine.ts";
 import { AlexaVerifyError, createAlexaVerifier, type VerifyOptions } from "./alexa/verify.ts";
 import { createSkillHandler } from "./alexa/skill.ts";
 import type { Asker } from "./alexa/gemini.ts";
+import { Actions } from "./services/actions.ts";
+import { Scheduler } from "./services/scheduler.ts";
 import { Assistant, type AssistantKeys, type AssistantSettings } from "./alexa/assistant.ts";
 import { registerV1 } from "./api/v1.ts";
 import { registerAdmin } from "./api/admin.ts";
@@ -46,6 +48,7 @@ export interface AppConfig {
   verify?: Omit<VerifyOptions, "skillId">;
   bridgeOpts?: { heartbeatMs: number; ackTimeoutMs: number };
   flowPollMs?: number;
+  schedulerMs?: number;
   quietLog?: boolean;
   rate?: { perTokenPerMin: number; burst: number };
 }
@@ -59,9 +62,11 @@ export function buildApp(cfg: AppConfig) {
   const messages = new Messages(cfg.db, bridge, registry, log);
   const flows = new FlowEngine(cfg.db, messages, bridge, registry, log, { pollMs: cfg.flowPollMs ?? 500 });
   const assistant = new Assistant(cfg.db, cfg.aiKeys ?? {}, cfg.aiDefaults ?? Assistant.defaultsFromEnv({}), cfg.gemini);
-  const ctx: Ctx = { db: cfg.db, log, bridge, registry, messages, flows, assistant };
+  const actions = new Actions(cfg.db, registry, bridge, flows);
+  const scheduler = new Scheduler(cfg.db, flows, messages, log, cfg.schedulerMs ?? 15_000);
+  const ctx: Ctx = { db: cfg.db, log, bridge, registry, messages, flows, assistant, actions, scheduler };
   const verifyAlexa = createAlexaVerifier({ skillId: cfg.skillId, ...cfg.verify });
-  const skill = createSkillHandler(messages, flows, log, cfg.gemini || cfg.aiKeys?.openai || cfg.aiKeys?.gemini ? assistant : undefined);
+  const skill = createSkillHandler(messages, flows, log, cfg.gemini || cfg.aiKeys?.openai || cfg.aiKeys?.gemini ? assistant : undefined, actions);
 
   app.register(fastifyCookie);
 
@@ -160,7 +165,8 @@ export function buildApp(cfg: AppConfig) {
   const cleanup = setInterval(() => {
     void cfg.db
       .query(
-        `DELETE FROM pending_messages WHERE created_at < now() - interval '2 days';
+        `DELETE FROM pending_messages WHERE created_at < now() - interval '30 days';
+         DELETE FROM deferred_messages WHERE created_at < now() - interval '30 days';
          DELETE FROM idempotency_keys WHERE created_at < now() - interval '24 hours';
          DELETE FROM admin_sessions WHERE expires_at < now();
          DELETE FROM event_log WHERE id < (SELECT max(id) - 20000 FROM event_log);
@@ -170,9 +176,13 @@ export function buildApp(cfg: AppConfig) {
   }, 10 * 60_000);
   cleanup.unref();
 
-  app.addHook("onReady", async () => flows.start());
+  app.addHook("onReady", async () => {
+    flows.start();
+    scheduler.start();
+  });
   app.addHook("preClose", async () => {
     clearInterval(cleanup);
+    scheduler.stop();
     await flows.stop();
     bridge.close();
     for (const c of wss.clients) c.terminate();

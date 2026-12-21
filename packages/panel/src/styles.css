@@ -103,8 +103,8 @@ td a:hover { text-decoration: underline; }
 .iconbtn:hover { color: var(--red); border-color: var(--red); }
 .iconbtn.dark:hover { color: var(--sun); border-color: var(--sun); }
 
-label.field { display: grid; gap: 5px; margin-bottom: 12px; font-weight: 650; font-size: 0.84rem; }
-label.field small { font-weight: 400; color: var(--muted); }
+label.field, div.field { display: grid; gap: 5px; margin-bottom: 12px; font-weight: 650; font-size: 0.84rem; }
+label.field small, div.field small { font-weight: 400; color: var(--muted); }
 input, select, textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--ink); width: 100%; }
 textarea { min-height: 80px; resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: 0; border-color: var(--leaf); box-shadow: 0 0 0 3px #2a9d6326; }
@@ -203,3 +203,18 @@ a.card:hover { border-color: var(--leaf); }
 .check { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; margin: 6px 0 14px; font-weight: 600; font-size: 0.9rem; }
 .check input[type=checkbox] { width: auto; flex: none; margin: 0; transform: translateY(1px); accent-color: var(--green); }
 .check small { font-weight: 400; flex-basis: 100%; padding-left: 22px; }
+
+/* Plantillas de Flows */
+.tpls { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 4px; }
+.tpl { text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 9px 10px; cursor: pointer; display: grid; gap: 3px; font: inherit; color: var(--ink); }
+.tpl span { font-weight: 400; font-size: 0.76rem; color: var(--muted); line-height: 1.35; }
+.tpl.on { border-color: var(--green); box-shadow: 0 0 0 2px #17603f33; background: #f3faf6; }
+.modal .tpls { max-height: 260px; overflow: auto; }
+
+/* Selector de días (Horarios) */
+.days { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.days button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; color: var(--ink-2); }
+.days button.on { background: var(--green); border-color: var(--green); color: #fff; }
+
+pre.code { background: #10291e; color: #e8f2ec; padding: 10px 12px; border-radius: 9px; font-size: 0.78rem; overflow-x: auto; white-space: pre; }
+.card h3 { margin-top: 16px; }

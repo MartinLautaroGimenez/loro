@@ -18,7 +18,7 @@ describe("cliente de OpenAI", () => {
         return new Response(JSON.stringify(okBody("Ganó Ana ([lanacion.com.ar](https://x.test/a)).")), { status: 200 });
       }) as typeof fetch,
     });
-    expect(await g.ask("quién ganó", [{ q: "hola", a: "hola" }])).toBe("Ganó Ana.");
+    expect(((await g.ask("quién ganó", [{ q: "hola", a: "hola" }])) as any).text).toBe("Ganó Ana.");
     expect(seen!.url).toBe(OPENAI_URL);
     expect((seen!.init.headers as Record<string, string>).authorization).toBe("Bearer sk-test");
     const body = JSON.parse(String(seen!.init.body));

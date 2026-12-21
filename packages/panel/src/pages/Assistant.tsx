@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { SOUND_CATEGORIES, soundPreviewUrl } from "@loro/protocol/sounds";
 import { api, fmtAgo } from "../api";
-import { useAction, useLoad } from "../ui";
+import { Modal, useAction, useLoad } from "../ui";
 
 interface Settings {
   enabled: boolean;
@@ -12,6 +12,9 @@ interface Settings {
   timeoutMs: number;
   followUp: string;
   cue: string | null;
+  memory: string;
+  dailyMaxQuestions: number | null;
+  monthlyBudgetUsd: number | null;
 }
 interface Data {
   settings: Settings;
@@ -19,6 +22,7 @@ interface Data {
   wouldUse: "openai" | "gemini" | null;
   active: { provider: string; model: string } | null;
   stats: { total: number; ok: number; avg_ms: number | null; p90_ms: number | null; max_ms: number | null };
+  usage: { today: number; month: number; monthCostUsd: number; unpriced: number };
   recent: Array<{ id: number; at: string; level: string; kind: string; data: Record<string, unknown> }>;
 }
 
@@ -71,6 +75,12 @@ export function Assistant() {
             <div><div className="stat">{data.stats.total ? Math.round((data.stats.ok / data.stats.total) * 100) : 0}%</div><div className="stat-label">Respondidas</div></div>
             <div><div className="stat">{data.stats.avg_ms != null ? `${(data.stats.avg_ms / 1000).toFixed(1)} s` : "—"}</div><div className="stat-label">Demora promedio</div></div>
           </div>
+          <p className="small" style={{ marginTop: 0 }}>
+            Hoy: <b>{data.usage.today}</b>{data.settings.dailyMaxQuestions ? ` de ${data.settings.dailyMaxQuestions}` : ""} preguntas ·
+            Este mes: <b>{data.usage.month}</b> · gasto estimado <b>US$ {data.usage.monthCostUsd.toFixed(3)}</b>
+            {data.settings.monthlyBudgetUsd ? ` de ${data.settings.monthlyBudgetUsd.toFixed(2)}` : ""}
+            {data.usage.unpriced > 0 && <span className="muted"> ({data.usage.unpriced} sin precio conocido)</span>}
+          </p>
           {data.stats.p90_ms != null && (
             <p className="small muted">El 90% respondió en menos de {(data.stats.p90_ms / 1000).toFixed(1)} s (máximo {((data.stats.max_ms ?? 0) / 1000).toFixed(1)} s). Límite actual: {(data.settings.timeoutMs / 1000).toFixed(1)} s.</p>
           )}
@@ -120,6 +130,26 @@ export function Assistant() {
             <small className="muted"> OpenAI cobra 1 centavo de dólar por búsqueda; en Gemini requiere facturación activada.</small>
           </label>
 
+          <label className="field">Memoria de la casa
+            <small>Datos fijos que el asistente puede usar para responder: "la clave del wifi de invitados es…", "el cumple de mamá es el 3 de mayo".
+              Se mandan a {data.wouldUse === "gemini" ? "Gemini" : "OpenAI"} en cada pregunta: no pongas contraseñas importantes ni datos bancarios.</small>
+            <textarea rows={4} maxLength={2000} value={form.memory} onChange={(e) => set("memory", e.target.value)} />
+            <small>{form.memory.length} / 2000</small>
+          </label>
+
+          <div className="grid two">
+            <label className="field">Máximo de preguntas por día
+              <input type="number" min={1} max={10000} placeholder="Sin límite" value={form.dailyMaxQuestions ?? ""}
+                onChange={(e) => set("dailyMaxQuestions", e.target.value ? Math.max(1, Math.round(Number(e.target.value))) : null)} />
+              <small>Cuenta las del Echo y las pruebas del panel. Se reinicia a la medianoche de Argentina.</small>
+            </label>
+            <label className="field">Gasto máximo por mes (US$)
+              <input type="number" min={0.01} max={1000} step={0.01} placeholder="Sin límite" value={form.monthlyBudgetUsd ?? ""}
+                onChange={(e) => set("monthlyBudgetUsd", e.target.value ? Number(e.target.value) : null)} />
+              <small>Estimado con los precios publicados de <code>gpt-6-luna</code> (Gemini no se estima). No reemplaza el límite de tu cuenta de OpenAI.</small>
+            </label>
+          </div>
+
           <div className="grid two">
             <label className="field">Frase después de cada respuesta
               <input value={form.followUp} maxLength={120} onChange={(e) => set("followUp", e.target.value)} />
@@ -133,6 +163,8 @@ export function Assistant() {
           </div>
         </form>
       </div>
+
+      <ActionsCard />
 
       <div className="grid two" style={{ marginTop: 16 }}>
         <UsageCard />
@@ -164,11 +196,17 @@ function describe(e: Data["recent"][number]) {
     const r = String(d.reason ?? "");
     return <>Fin de la conversación: {END_REASON[r] ?? r}{d.errorType ? <span className="muted"> ({String(d.errorType)})</span> : null}</>;
   }
+  if (e.kind === "alexa.action") {
+    if (d.asked) return <>Acción "{String(d.action)}": preguntó si confirmar</>;
+    return d.ok
+      ? <>Acción "{String(d.action)}" hecha</>
+      : <span style={{ color: "var(--red)" }}>Acción{d.action ? ` "${String(d.action)}"` : ""}: {String(d.detail ?? "falló")}</span>;
+  }
   const where = e.kind === "assistant.test" ? "Prueba del panel" : "Pregunta en el Echo";
   const secs = typeof d.ms === "number" ? `${(d.ms / 1000).toFixed(1)} s` : "";
   return d.ok
-    ? <>{where} · respondida en {secs}{d.searchRejected ? <span className="muted"> · sin búsqueda ({String(d.searchRejected)})</span> : null}</>
-    : <span style={{ color: "var(--red)" }}>{where} · falló en {secs}: {String(d.detail ?? d.error ?? "")}</span>;
+    ? <>{where} · respondida en {secs}{typeof d.costUsd === "number" ? ` · US$ ${d.costUsd.toFixed(4)}` : ""}{d.searchRejected ? <span className="muted"> · sin búsqueda ({String(d.searchRejected)})</span> : null}</>
+    : <span style={{ color: "var(--red)" }}>{where} · {d.error === "limit" ? `cortada por el límite ${d.detail === "daily" ? "diario" : "mensual"}` : `falló en ${secs}: ${String(d.detail ?? d.error ?? "")}`}</span>;
 }
 
 function AskBox({ enabled, onDone }: { enabled: boolean; onDone: () => void }) {
@@ -236,6 +274,7 @@ function UsageCard() {
         <li><b>"Alexa, pregúntale a mi loro</b> quién ganó Masterchef<b>"</b></li>
         <li><b>"Alexa, abre mi loro"</b> y después preguntá directo. Al terminar cada respuesta, el micrófono queda abierto unos 8 segundos para la siguiente.</li>
         <li>La pregunta tiene que empezar con <i>qué, quién, cómo, cuál, cuándo, dónde, cuánto, por qué, quiero saber, dime</i> o <i>cuéntame</i>.</li>
+        <li>Acciones: <b>"Alexa, pídele a mi loro que prenda</b> la luz del patio<b>"</b>. Sirven <i>prende, enciende, apaga, activa, ejecuta, abre</i> y <i>cierra</i>.</li>
         <li>Para terminar: <i>listo, nada más, gracias, chau</i> o <i>eso es todo</i>.</li>
       </ul>
       <p className="small muted">
@@ -248,5 +287,115 @@ function UsageCard() {
       {act.banner}
       <button className="btn" onClick={copy} disabled={act.busy}>Copiar JSON</button>
     </div>
+  );
+}
+
+interface ActionRow { id: string; name: string; phrases: string[]; kind: "trigger" | "flow"; target: string; confirm: boolean; enabled: boolean }
+
+function ActionsCard() {
+  const { data, reload } = useLoad<{ actions: ActionRow[] }>("/admin/api/actions");
+  const trig = useLoad<{ triggers: Array<{ slug: string; name: string }> }>("/admin/api/triggers");
+  const flows = useLoad<{ flows: Array<{ slug: string; name: string }> }>("/admin/api/flows");
+  const [edit, setEdit] = useState<ActionRow | "new" | null>(null);
+  const [probe, setProbe] = useState("");
+  const [probeRes, setProbeRes] = useState<string | null>(null);
+  const act = useAction();
+  const list = data?.actions ?? [];
+  const targetName = (a: ActionRow) =>
+    (a.kind === "trigger" ? trig.data?.triggers : flows.data?.flows)?.find((x) => x.slug === a.target)?.name ?? a.target;
+  return (
+    <div className="card" style={{ marginTop: 16 }}>
+      <div className="spread">
+        <div>
+          <h2 style={{ margin: 0 }}>Acciones por voz</h2>
+          <p className="small muted" style={{ margin: "4px 0 0" }}>Frases que disparan un Routine Trigger o un Flow. No usan IA ni gastan créditos.</p>
+        </div>
+        <button className="btn primary small" onClick={() => setEdit("new")}>Nueva acción</button>
+      </div>
+      {act.banner}
+      {list.length === 0 ? (
+        <p className="small muted">Todavía no hay acciones. Ejemplo: "Prender la luz del patio", frase <i>prender luz patio</i>, Trigger "Luz patio".</p>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Acción</th><th>Frases</th><th>Hace</th><th /></tr></thead>
+            <tbody>
+              {list.map((a) => (
+                <tr key={a.id} style={a.enabled ? undefined : { opacity: 0.55 }}>
+                  <td><b>{a.name}</b>{a.confirm && <div className="small muted">pide confirmación</div>}</td>
+                  <td className="small">{a.phrases.map((p) => <span key={p} className="pill" style={{ margin: "0 4px 4px 0" }}>{p}</span>)}</td>
+                  <td className="small">{a.kind === "trigger" ? "Trigger" : "Flow"} <b>{targetName(a)}</b></td>
+                  <td className="actions">
+                    <button className="btn small" onClick={() => setEdit(a)}>Editar</button>
+                    <button className="btn small danger" onClick={() => confirm(`¿Borrar "${a.name}"?`) &&
+                      act.run(async () => { await api("DELETE", `/admin/api/actions/${a.id}`); await reload(); }, "Acción borrada.")}>Borrar</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <form className="row" style={{ marginTop: 10 }} onSubmit={async (e) => {
+        e.preventDefault();
+        const r = (await act.run(() => api("POST", "/admin/api/actions/match", { text: probe }))) as { action: { name: string } | null } | undefined;
+        if (r) setProbeRes(r.action ? `→ ${r.action.name}` : "→ ninguna acción");
+      }}>
+        <input style={{ flex: 1 }} placeholder='Probar una frase: "enciende la luz del patio"' value={probe} onChange={(e) => { setProbe(e.target.value); setProbeRes(null); }} />
+        <button className="btn small" disabled={!probe.trim()}>Probar</button>
+        {probeRes && <span className="small"><b>{probeRes}</b></span>}
+      </form>
+      {edit && (
+        <ActionForm action={edit === "new" ? undefined : edit} triggers={trig.data?.triggers ?? []} flows={flows.data?.flows ?? []}
+          onClose={() => setEdit(null)} onSaved={async () => { setEdit(null); await reload(); }} />
+      )}
+    </div>
+  );
+}
+
+function ActionForm({ action, triggers, flows, onClose, onSaved }: {
+  action?: ActionRow; triggers: Array<{ slug: string; name: string }>; flows: Array<{ slug: string; name: string }>;
+  onClose: () => void; onSaved: () => void;
+}) {
+  const [name, setName] = useState(action?.name ?? "");
+  const [phrases, setPhrases] = useState(action?.phrases.join("\n") ?? "");
+  const [kind, setKind] = useState<"trigger" | "flow">(action?.kind ?? "trigger");
+  const [target, setTarget] = useState(action?.target ?? "");
+  const [confirmIt, setConfirmIt] = useState(action?.confirm ?? true);
+  const [enabled, setEnabled] = useState(action?.enabled ?? true);
+  const act = useAction();
+  const options = kind === "trigger" ? triggers : flows;
+  const sel = target && options.some((o) => o.slug === target) ? target : options[0]?.slug ?? "";
+  return (
+    <Modal title={action ? `Editar ${action.name}` : "Nueva acción"} onClose={onClose}>
+      {act.banner}
+      <form onSubmit={async (e) => {
+        e.preventDefault();
+        const body = { name, phrases: phrases.split("\n").map((p) => p.trim()).filter(Boolean), kind, target: sel, confirm: confirmIt, enabled };
+        const ok = await act.run(() => action ? api("PUT", `/admin/api/actions/${action.id}`, body) : api("POST", "/admin/api/actions", body));
+        if (ok) onSaved();
+      }}>
+        <label className="field">Nombre<small>Así lo pregunta Alexa al confirmar: "¿{name || "Prender la luz del patio"}?"</small>
+          <input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} required placeholder="prender la luz del patio" /></label>
+        <label className="field">Frases (una por línea)
+          <small>Basta con las palabras clave: todas tienen que aparecer en lo que digas. Los verbos se igualan solos
+            (prende = enciende = prender), y "el", "la", "de", "por favor" se ignoran.</small>
+          <textarea rows={3} value={phrases} onChange={(e) => setPhrases(e.target.value)} required placeholder={"prender luz patio\nencender luces del fondo"} /></label>
+        <div className="grid two">
+          <label className="field">Hace
+            <select value={kind} onChange={(e) => setKind(e.target.value as "trigger" | "flow")}>
+              <option value="trigger">Routine Trigger</option><option value="flow">Flow</option>
+            </select></label>
+          <label className="field">{kind === "trigger" ? "Trigger" : "Flow"}
+            <select value={sel} onChange={(e) => setTarget(e.target.value)} required>
+              {options.map((o) => <option key={o.slug} value={o.slug}>{o.name}</option>)}
+            </select></label>
+        </div>
+        <label className="check"><input type="checkbox" checked={confirmIt} onChange={(e) => setConfirmIt(e.target.checked)} /> Pedir confirmación antes ("¿…?" → sí / no)
+          <small className="muted">Recomendado para cosas que no querés que pasen por error (portón, alarma).</small></label>
+        <label className="check"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Activa</label>
+        <button className="btn primary" disabled={act.busy || !sel}>Guardar</button>
+      </form>
+    </Modal>
   );
 }

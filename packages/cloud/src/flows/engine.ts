@@ -384,7 +384,7 @@ export class FlowEngine {
           cur = nxt ? g.nodes.get(nxt) : undefined;
         }
         const r = await this.messages.announce(speaker, parts, { runId: run.id, nodeId: ids[ids.length - 1] });
-        for (const id of ids) set(id, { status: "sent", detail: { messageId: r.id, merged: ids.length } });
+        for (const id of ids) set(id, { status: "sent", detail: { messageId: r.id || null, merged: ids.length, ...(r.quiet ? { quiet: r.quiet } : {}) } });
         run.cursor = follow(ids[ids.length - 1]!);
         return;
       }

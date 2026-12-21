@@ -124,6 +124,82 @@
           ]
         },
         {
+          "name": "PrenderIntent",
+          "slots": [
+            {
+              "name": "consulta",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "prende {consulta}",
+            "enciende {consulta}",
+            "que prendas {consulta}",
+            "que enciendas {consulta}",
+            "que prenda {consulta}",
+            "que encienda {consulta}"
+          ]
+        },
+        {
+          "name": "ApagarIntent",
+          "slots": [
+            {
+              "name": "consulta",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "apaga {consulta}",
+            "que apagues {consulta}",
+            "que apague {consulta}"
+          ]
+        },
+        {
+          "name": "ActivarIntent",
+          "slots": [
+            {
+              "name": "consulta",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "activa {consulta}",
+            "ejecuta {consulta}",
+            "que actives {consulta}",
+            "que ejecutes {consulta}",
+            "que active {consulta}",
+            "que ejecute {consulta}"
+          ]
+        },
+        {
+          "name": "AbrirIntent",
+          "slots": [
+            {
+              "name": "consulta",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "abre {consulta}",
+            "que abras {consulta}",
+            "que abra {consulta}"
+          ]
+        },
+        {
+          "name": "CerrarIntent",
+          "slots": [
+            {
+              "name": "consulta",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "cierra {consulta}",
+            "que cierres {consulta}",
+            "que cierre {consulta}"
+          ]
+        },
+        {
           "name": "AMAZON.YesIntent",
           "samples": []
         },

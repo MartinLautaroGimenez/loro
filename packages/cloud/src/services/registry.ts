@@ -13,7 +13,17 @@ export const Kind = z.enum(["contact", "button"]);
 const Name = z.string().trim().min(1).max(32);
 
 export const SpeakerCreate = z.object({ slug: Slug, name: Name, endpointKind: Kind.default("contact"), voice: Voice.nullish() }).strict();
-export const SpeakerUpdate = z.object({ name: Name.optional(), voice: Voice.nullish() }).strict();
+const Hhmm = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "hora en formato HH:MM");
+export const SpeakerUpdate = z.object({
+  name: Name.optional(),
+  voice: Voice.nullish(),
+  quietStart: Hhmm.nullish(),
+  quietEnd: Hhmm.nullish(),
+  quietMode: z.enum(["hold", "drop"]).optional(),
+}).strict().refine(
+  (b) => (b.quietStart === undefined) === (b.quietEnd === undefined) && (b.quietStart === null) === (b.quietEnd === null),
+  "No molestar: indicá inicio y fin juntos (o los dos vacíos)",
+);
 export const TriggerCreate = z.object({ slug: Slug, name: Name, endpointKind: Kind.default("contact") }).strict();
 export const TriggerUpdate = z.object({ name: Name.optional() }).strict();
 
@@ -24,6 +34,9 @@ export interface Speaker {
   endpoint_kind: "contact" | "button";
   voice: string | null;
   pairing_until: Date | null;
+  quiet_start: string | null;
+  quiet_end: string | null;
+  quiet_mode: "hold" | "drop";
 }
 export interface Trigger {
   id: string;
@@ -87,8 +100,13 @@ export class Registry {
   async updateSpeaker(id: string, input: z.infer<typeof SpeakerUpdate>) {
     const s = await this.speaker(id);
     const { rows } = await this.db.query<Speaker>(
-      `UPDATE speakers SET name = $2, voice = $3, updated_at = now() WHERE id = $1 RETURNING *`,
-      [s.id, input.name ?? s.name, input.voice === undefined ? s.voice : input.voice],
+      `UPDATE speakers SET name = $2, voice = $3, quiet_start = $4, quiet_end = $5, quiet_mode = $6, updated_at = now() WHERE id = $1 RETURNING *`,
+      [
+        s.id, input.name ?? s.name, input.voice === undefined ? s.voice : input.voice,
+        input.quietStart === undefined ? s.quiet_start : input.quietStart,
+        input.quietEnd === undefined ? s.quiet_end : input.quietEnd,
+        input.quietMode ?? s.quiet_mode,
+      ],
     );
     this.onChange();
     return rows[0]!;

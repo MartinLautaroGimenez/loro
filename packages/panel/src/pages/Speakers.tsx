@@ -5,6 +5,7 @@ import { KIND_LABEL, Modal, useAction, useLoad } from "../ui";
 
 interface Speaker {
   id: string; slug: string; name: string; endpoint_kind: string; voice: string | null; endpoint: string;
+  quiet_start: string | null; quiet_end: string | null; quiet_mode: "hold" | "drop";
   devices: Array<{ deviceId: string; pairedAt: string; lastSeenAt: string | null; locale: string | null }>;
 }
 
@@ -34,6 +35,12 @@ export function Speakers({ voices }: { voices: string[] }) {
             <p className="small muted" style={{ marginTop: 0 }}>
               {KIND_LABEL[s.endpoint_kind]} <code>{s.endpoint}</code> · voz {s.voice ?? "predeterminada"}
             </p>
+            {s.quiet_start && s.quiet_end && (
+              <p className="small" style={{ marginTop: 0 }}>
+                <span className="pill info">No molestar {s.quiet_start}–{s.quiet_end}</span>{" "}
+                <span className="muted">{s.quiet_mode === "hold" ? "guarda los avisos y los dice al terminar" : "descarta los avisos"}</span>
+              </p>
+            )}
             {s.devices.length === 0 ? (
               <div className="notice small">
                 Sin Echo asociado. Creá la rutina (ver <Link to="/guia">guía</Link>) y tocá <b>Emparejar</b>: el Echo que abra la skill en los
@@ -73,6 +80,10 @@ function SpeakerForm({ speaker, voices, onClose, onSaved }: { speaker?: Speaker;
   const [name, setName] = useState(speaker?.name ?? "");
   const [kind, setKind] = useState(speaker?.endpoint_kind ?? "contact");
   const [voice, setVoice] = useState(speaker?.voice ?? "");
+  const [quiet, setQuiet] = useState(!!speaker?.quiet_start);
+  const [qStart, setQStart] = useState(speaker?.quiet_start ?? "23:00");
+  const [qEnd, setQEnd] = useState(speaker?.quiet_end ?? "07:00");
+  const [qMode, setQMode] = useState(speaker?.quiet_mode ?? "hold");
   const act = useAction();
   return (
     <Modal title={speaker ? `Editar ${speaker.name}` : "Nuevo speaker"} onClose={onClose}>
@@ -80,7 +91,10 @@ function SpeakerForm({ speaker, voices, onClose, onSaved }: { speaker?: Speaker;
       <form onSubmit={async (e) => {
         e.preventDefault();
         const ok = await act.run(() => speaker
-          ? api("PATCH", `/admin/api/speakers/${speaker.id}`, { name, voice: voice || null })
+          ? api("PATCH", `/admin/api/speakers/${speaker.id}`, {
+              name, voice: voice || null,
+              quietStart: quiet ? qStart : null, quietEnd: quiet ? qEnd : null, quietMode: qMode,
+            })
           : api("POST", "/admin/api/speakers", { slug, name, endpointKind: kind, voice: voice || null }));
         if (ok) onSaved();
       }}>
@@ -97,6 +111,28 @@ function SpeakerForm({ speaker, voices, onClose, onSaved }: { speaker?: Speaker;
             <option value="">Predeterminada de Alexa</option>
             {voices.map((v) => <option key={v}>{v}</option>)}
           </select></label>
+        {speaker && (
+          <>
+            <label className="check">
+              <input type="checkbox" checked={quiet} onChange={(e) => setQuiet(e.target.checked)} />
+              No molestar
+              <small className="muted">Hora de Argentina. Puede cruzar la medianoche (por ejemplo 23:00 a 07:00). Probar y Emparejar no se bloquean.</small>
+            </label>
+            {quiet && (
+              <div className="grid two">
+                <label className="field">Desde<input type="time" value={qStart} onChange={(e) => setQStart(e.target.value)} required /></label>
+                <label className="field">Hasta<input type="time" value={qEnd} onChange={(e) => setQEnd(e.target.value)} required /></label>
+                <label className="field" style={{ gridColumn: "1 / -1" }}>Avisos durante esa franja
+                  <select value={qMode} onChange={(e) => setQMode(e.target.value as "hold" | "drop")}>
+                    <option value="hold">Guardarlos y decirlos juntos al terminar</option>
+                    <option value="drop">Descartarlos</option>
+                  </select>
+                  <small>Las preguntas de un Flow no se hacen: el Flow sigue por "sin respuesta".</small>
+                </label>
+              </div>
+            )}
+          </>
+        )}
         <button className="btn primary" disabled={act.busy}>Guardar</button>
       </form>
     </Modal>

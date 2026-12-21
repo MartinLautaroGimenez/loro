@@ -63,7 +63,7 @@ export function registerV1(app: FastifyInstance, ctx: Ctx, limits: { perToken: R
         ...(b.audioUrl ? [{ audioUrl: b.audioUrl }] : []),
         ...(b.text ? [{ text: b.text, voice: b.voice }] : []),
       ]);
-      return { status: 202, body: { id: r.id, speaker: r.speaker.slug, expiresAt: r.expiresAt, status: "activated" } };
+      return { status: 202, body: { id: r.id || null, speaker: r.speaker.slug, expiresAt: r.expiresAt, status: r.quiet ?? "activated" } };
     });
   });
 
@@ -84,6 +84,19 @@ export function registerV1(app: FastifyInstance, ctx: Ctx, limits: { perToken: R
     return idempotent(ctx.db, req, reply, req.apiToken!.id, async () => {
       const run = await ctx.flows.startRun(b.flow, b.variables ?? {}, `token:${req.apiToken!.prefix}`);
       return { status: 202, body: { runId: run.id, flow: b.flow, status: run.status } };
+    });
+  });
+
+  // Webhook: cualquier JSON (objeto) llega al Flow como {{hook.campo}}.
+  app.post<{ Params: { flow: string } }>("/v1/hook/:flow", { preHandler: auth, bodyLimit: 32 * 1024 }, async (req, reply) => {
+    const flow = z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/).safeParse(req.params.flow);
+    if (!flow.success) throw new HttpError(404, "not-found", "El flow no existe");
+    need(req, `flow:${flow.data}`);
+    const body = req.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "invalid-body", "El cuerpo tiene que ser un objeto JSON");
+    return idempotent(ctx.db, req, reply, req.apiToken!.id, async () => {
+      const run = await ctx.flows.startRun(flow.data, { hook: body } as never, `webhook:${req.apiToken!.prefix}`);
+      return { status: 202, body: { runId: run.id, flow: flow.data, status: run.status } };
     });
   });
 

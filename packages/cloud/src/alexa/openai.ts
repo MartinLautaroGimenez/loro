@@ -17,6 +17,7 @@ export interface OpenAIOptions {
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
   now?: () => Date;
+  memory?: string;
 }
 
 /** Texto de los ítems "message" de la respuesta. */
@@ -54,7 +55,7 @@ export function createOpenAI(opts: OpenAIOptions): Asker {
           headers: { "content-type": "application/json", authorization: `Bearer ${opts.apiKey}` },
           body: JSON.stringify({
             model,
-            instructions: systemInstruction(opts.now?.() ?? new Date(), search),
+            instructions: systemInstruction(opts.now?.() ?? new Date(), search, opts.memory),
             input: buildInput(question, history),
             ...(search ? { tools: [{ type: "web_search", search_context_size: "low" }] } : {}),
             reasoning: { effort: opts.effort ?? "none" },
@@ -73,9 +74,22 @@ export function createOpenAI(opts: OpenAIOptions): Asker {
         const code = body?.error?.code ?? body?.error?.type;
         throw new AskError("http", typeof code === "string" ? `${res.status} ${code.slice(0, 40)}` : String(res.status));
       }
-      const text = forSpeech(extractOutputText(await res.json().catch(() => null)));
+      const body = (await res.json().catch(() => null)) as {
+        usage?: { input_tokens?: number; output_tokens?: number };
+        output?: Array<{ type?: string }>;
+      } | null;
+      const text = forSpeech(extractOutputText(body));
       if (!text) throw new AskError("empty");
-      return text;
+      return {
+        text,
+        usage: body?.usage
+          ? {
+              inputTokens: body.usage.input_tokens ?? 0,
+              outputTokens: body.usage.output_tokens ?? 0,
+              searches: (body.output ?? []).filter((o) => o.type === "web_search_call").length,
+            }
+          : undefined,
+      };
     },
   };
 }

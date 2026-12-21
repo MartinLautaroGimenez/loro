@@ -7,6 +7,7 @@ import { tx } from "../db/pool.ts";
 import { BridgeError, type BridgeHub } from "../bridge.ts";
 import type { EventLog } from "../eventlog.ts";
 import { speakerEndpoint, type Registry, type Speaker } from "./registry.ts";
+import { quietUntil } from "./clock.ts";
 
 export const MESSAGE_TTL_MS = 30_000;
 /** Límite de la referencia SSML: hasta 5 audios por respuesta. */
@@ -44,9 +45,24 @@ export class Messages {
   async announce(
     speakerSlug: string,
     parts: Part[],
-    opts: { question?: boolean; runId?: string; nodeId?: string } = {},
-  ): Promise<{ id: string; speaker: Speaker; expiresAt: Date; appliedAt: number | null }> {
+    opts: { question?: boolean; runId?: string; nodeId?: string; force?: boolean } = {},
+  ): Promise<{ id: string; speaker: Speaker; expiresAt: Date; appliedAt: number | null; quiet?: "held" | "dropped" }> {
     const speaker = await this.registry.speaker(speakerSlug);
+    const until = opts.force ? null : quietUntil(speaker.quiet_start, speaker.quiet_end);
+    if (until) {
+      // No molestar: las preguntas no se hacen (el Flow sigue por "sin respuesta");
+      // el resto se guarda para cuando termine la franja, o se descarta.
+      if (speaker.quiet_mode === "hold" && !opts.question) {
+        const { rows } = await this.db.query<{ id: string }>(
+          `INSERT INTO deferred_messages (speaker_id, parts, deliver_at) VALUES ($1, $2, $3) RETURNING id`,
+          [speaker.id, JSON.stringify(parts.map((p) => ({ ...p, voice: p.voice ?? speaker.voice }))), until],
+        );
+        this.log.add("quiet.held", { speaker: speaker.slug, until: until.toISOString() });
+        return { id: rows[0]!.id, speaker, expiresAt: until, appliedAt: null, quiet: "held" };
+      }
+      this.log.add("quiet.dropped", { speaker: speaker.slug, question: !!opts.question });
+      return { id: "", speaker, expiresAt: new Date(), appliedAt: null, quiet: "dropped" };
+    }
     if (!this.bridge.status().connected) {
       throw new BridgeError("bridge-offline", "loro-casa no está conectado; el anuncio no se envió");
     }

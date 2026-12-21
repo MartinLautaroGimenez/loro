@@ -13,7 +13,10 @@ import { SpeakerCreate, SpeakerUpdate, TriggerCreate, TriggerUpdate, VOICES, spe
 import { HANDLES, MAX_NODES, MAX_STEPS } from "../flows/schema.ts";
 import { RunVariables } from "../flows/engine.ts";
 import { readFile } from "node:fs/promises";
-import { AssistantSettings } from "../alexa/assistant.ts";
+import { AssistantSettings, LimitError } from "../alexa/assistant.ts";
+import { ActionInput } from "../services/actions.ts";
+import { ScheduleInput } from "../services/scheduler.ts";
+import { nextRun } from "../services/clock.ts";
 import { GeminiError } from "../alexa/gemini.ts";
 
 const MODEL_FILE = new URL("../../../../docs/alexa-modelo-interaccion.json", import.meta.url);
@@ -96,12 +99,12 @@ export function registerAdmin(
     r.post<{ Params: { id: string } }>("/admin/api/speakers/:id/test", async (req) => {
       const { text } = parse(z.object({ text: z.string().trim().min(1).max(500).default("Prueba de Loro.") }), req.body);
       const s = await ctx.registry.speaker(req.params.id);
-      return ctx.messages.announce(s.slug, [{ text }]);
+      return ctx.messages.announce(s.slug, [{ text }], { force: true });
     });
     r.post<{ Params: { id: string } }>("/admin/api/speakers/:id/pair", async (req) => {
       const s = await ctx.registry.startPairing(req.params.id);
       // Activa el endpoint: la rutina abre la skill en el Echo y este queda asociado.
-      const msg = await ctx.messages.announce(s.slug, [{ text: `Este parlante quedó asociado a ${s.name}.` }]);
+      const msg = await ctx.messages.announce(s.slug, [{ text: `Este parlante quedó asociado a ${s.name}.` }], { force: true });
       return { ok: true, messageId: msg.id };
     });
     r.delete<{ Params: { deviceId: string } }>("/admin/api/devices/:deviceId", async (req, reply) => {
@@ -205,7 +208,7 @@ export function registerAdmin(
       )).rows[0];
       const recent = (await ctx.db.query(
         `SELECT id, at, level, kind, data FROM event_log
-          WHERE kind IN ('alexa.ask', 'alexa.session-ended', 'assistant.test') ORDER BY id DESC LIMIT 15`,
+          WHERE kind IN ('alexa.ask', 'alexa.session-ended', 'assistant.test', 'alexa.action') ORDER BY id DESC LIMIT 20`,
       )).rows;
       return {
         settings,
@@ -213,6 +216,7 @@ export function registerAdmin(
         wouldUse: a.pick(settings),
         active: active ? { provider: active.provider, model: active.model } : null,
         stats,
+        usage: await a.usage(),
         recent,
       };
     });
@@ -223,18 +227,88 @@ export function registerAdmin(
       if (!active) throw new HttpError(409, "assistant-off", "El asistente está apagado o falta la clave del proveedor elegido");
       const started = Date.now();
       try {
-        const answer = await active.asker.ask(question);
-        const ms = Date.now() - started;
-        ctx.log.add("assistant.test", { provider: active.provider, ok: true, ms, chars: answer.length });
-        return { answer, ms, provider: active.provider, model: active.model };
+        const r = await ctx.assistant.answer(active, question);
+        ctx.log.add("assistant.test", {
+          provider: r.provider, ok: true, ms: r.ms, chars: r.text.length,
+          ...(r.usage ? { tokensIn: r.usage.inputTokens, tokensOut: r.usage.outputTokens, searches: r.usage.searches } : {}),
+          ...(r.costUsd != null ? { costUsd: Number(r.costUsd.toFixed(6)) } : {}),
+        });
+        return { answer: r.text, ms: r.ms, provider: r.provider, model: r.model, usage: r.usage ?? null, costUsd: r.costUsd };
       } catch (e) {
+        if (e instanceof LimitError) throw new HttpError(429, "assistant-limit", e.message);
         const ms = Date.now() - started;
         const detail = (e as Error).message.slice(0, 120);
         ctx.log.add("assistant.test", { provider: active.provider, ok: false, ms, error: e instanceof GeminiError ? e.kind : "error", detail }, "warn");
         throw new HttpError(502, "assistant-failed", `No respondió (${detail}) en ${ms} ms`);
       }
     });
+
+    // ---- acciones por voz
+    r.get("/admin/api/actions", async () => ({ actions: await ctx.actions.list() }));
+    r.post("/admin/api/actions", async (req) => ctx.actions.save(parse(ActionInput, req.body)));
+    r.put<{ Params: { id: string } }>("/admin/api/actions/:id", async (req) => {
+      await ctx.actions.get(req.params.id);
+      return ctx.actions.save(parse(ActionInput, req.body), req.params.id);
+    });
+    r.delete<{ Params: { id: string } }>("/admin/api/actions/:id", async (req, reply) => {
+      await ctx.actions.remove(req.params.id);
+      return ok(reply);
+    });
+    r.post("/admin/api/actions/match", async (req) => {
+      const { text } = parse(z.object({ text: z.string().trim().min(1).max(300) }), req.body);
+      const a = await ctx.actions.match(text);
+      return { action: a ? { id: a.id, name: a.name } : null };
+    });
     r.get("/admin/api/assistant/interaction-model", async () => JSON.parse(await readFile(MODEL_FILE, "utf8")));
+
+    // ---- horarios
+    r.get("/admin/api/schedules", async () => ({ schedules: await ctx.scheduler.list() }));
+    r.post("/admin/api/schedules", async (req) => ctx.scheduler.save(parse(ScheduleInput, req.body)));
+    r.put<{ Params: { id: string } }>("/admin/api/schedules/:id", async (req) => ctx.scheduler.save(parse(ScheduleInput, req.body), req.params.id));
+    r.delete<{ Params: { id: string } }>("/admin/api/schedules/:id", async (req, reply) => {
+      await ctx.scheduler.remove(req.params.id);
+      return ok(reply);
+    });
+    r.post<{ Params: { id: string } }>("/admin/api/schedules/:id/run", async (req) => {
+      const run = await ctx.scheduler.runNow(req.params.id);
+      return { runId: run.id };
+    });
+    r.post("/admin/api/schedules/preview", async (req) => {
+      const b = parse(z.object({ days: z.array(z.number().int().min(0).max(6)), time: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/) }), req.body);
+      return { next: nextRun(b.days, b.time) };
+    });
+
+    // ---- historial de anuncios
+    r.get<{ Querystring: { limit?: string } }>("/admin/api/history", async (req) => {
+      const limit = Math.min(Math.max(Number(req.query.limit ?? 100) || 100, 1), 300);
+      const { rows } = await ctx.db.query(
+        `SELECT * FROM (
+           SELECT p.id, 'message' AS source, s.slug AS speaker, s.name AS speaker_name, p.parts, p.question, p.run_id,
+                  p.created_at, p.delivered_at AS done_at,
+                  CASE WHEN p.delivered_at IS NOT NULL THEN 'delivered' WHEN p.expires_at > now() THEN 'pending' ELSE 'expired' END AS status,
+                  NULL::text AS error, NULL::timestamptz AS deliver_at
+             FROM pending_messages p JOIN speakers s ON s.id = p.speaker_id
+           UNION ALL
+           SELECT d.id, 'quiet', s.slug, s.name, d.parts, false, NULL, d.created_at, d.sent_at,
+                  CASE WHEN d.sent_at IS NOT NULL THEN 'released' WHEN d.error IS NOT NULL THEN 'failed' ELSE 'held' END,
+                  d.error, d.deliver_at
+             FROM deferred_messages d JOIN speakers s ON s.id = d.speaker_id
+         ) h ORDER BY created_at DESC LIMIT $1`,
+        [limit],
+      );
+      return { items: rows };
+    });
+    r.post<{ Params: { id: string } }>("/admin/api/history/:id/repeat", async (req) => {
+      const id = z.string().uuid().parse(req.params.id);
+      const { rows } = await ctx.db.query<{ slug: string; parts: Array<{ text?: string; audioUrl?: string; voice?: string | null }> }>(
+        `SELECT s.slug, p.parts FROM pending_messages p JOIN speakers s ON s.id = p.speaker_id WHERE p.id = $1
+         UNION ALL SELECT s.slug, d.parts FROM deferred_messages d JOIN speakers s ON s.id = d.speaker_id WHERE d.id = $1`,
+        [id],
+      );
+      if (!rows[0]) throw new HttpError(404, "not-found", "El anuncio no existe");
+      const m = await ctx.messages.announce(rows[0].slug, rows[0].parts, { force: true });
+      return { ok: true, messageId: m.id };
+    });
 
     // ---- log
     r.get<{ Querystring: { before?: string; limit?: string } }>("/admin/api/events", async (req) => ({

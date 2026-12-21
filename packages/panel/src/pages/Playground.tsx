@@ -4,6 +4,7 @@ const EXAMPLES: Record<string, { method: string; path: string; body?: string }> 
   announce: { method: "POST", path: "/v1/announce", body: '{\n  "speaker": "cocina",\n  "text": "La comida está lista"\n}' },
   trigger: { method: "POST", path: "/v1/trigger", body: '{\n  "trigger": "luces"\n}' },
   flow: { method: "POST", path: "/v1/flow", body: '{\n  "flow": "timbre",\n  "variables": { "quien": "el cartero" }\n}' },
+  hook: { method: "POST", path: "/v1/hook/aviso", body: '{\n  "mensaje": "Se abrió el portón"\n}' },
   devices: { method: "GET", path: "/v1/devices" },
   flows: { method: "GET", path: "/v1/flows" },
 };
