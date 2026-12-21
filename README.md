@@ -432,6 +432,51 @@ salidas. **Validar** revisa el Flow; **Guardar** crea una versión nueva;
 
 Ver [firmware/timbre/README.md](firmware/timbre/README.md).
 
+## 8. Home Assistant
+
+Loro puede **controlar** Home Assistant (prender, apagar, abrir, escenas, scripts…) y **leer**
+el estado de cualquier entidad. Lo hace loro-casa, que está en tu red, contra la API REST local
+de HA (`/api/states`, `/api/services/<dominio>/<servicio>`). La nube nunca habla con HA directo,
+no se abre ningún puerto y el token queda solo en `/etc/loro/casa.env`.
+
+- **Panel → Home Assistant:** estado de la conexión, lista de entidades con botones y **Voz**
+  para crear una acción de voz en un clic.
+- **Flows:** nodo **Home Assistant** (controla una entidad, con datos extra opcionales como
+  `{"brightness_pct": 40}`) y nodo **Estado de HA** (guarda el estado en una variable:
+  `{{puerta.state}}`, `{{puerta.attributes.temperature}}`). Los dos tienen salidas `ok` y `error`.
+- **Voz:** una acción de tipo Home Assistant apunta a una entidad y el verbo decide:
+  «prendé / activá / abrí» → prender o abrir, «apagá / cerrá» → apagar o cerrar, sin verbo → alternar.
+  Por ejemplo: «Alexa, pedile a mi loro que apague la luz del living».
+- **Seguridad:** por defecto Loro **no** puede controlar cerraduras ni alarmas. La lista de
+  dominios permitidos está en `LORO_HA_DOMAINS` (ver `deploy/casa.env.example`).
+
+### Conectarlo
+
+1. En Home Assistant: tu **perfil** (abajo a la izquierda) → **Seguridad** → **Tokens de acceso
+   de larga duración** → **Crear token** → nombre `loro` → copialo (HA lo muestra una sola vez).
+2. En el LXC de loro-casa, comprobá que llega a HA (tiene que responder `401`, que significa
+   "llego pero falta el token"):
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" http://IP-DE-HA:8123/api/
+```
+
+3. Actualizá loro-casa:
+
+```bash
+cd /opt/loro && git pull && npm ci --omit=dev && chown -R loro:loro /opt/loro
+```
+
+4. Agregá a `/etc/loro/casa.env` (con `nano`) `LORO_HA_URL=http://IP-DE-HA:8123` y
+   `LORO_HA_TOKEN=` con el token, y reiniciá:
+
+```bash
+systemctl restart loro-casa && journalctl -u loro-casa -n 20
+```
+
+   Tenés que ver una línea `"kind":"ha","configured":true`. En el panel, **Home Assistant** pasa
+   a **Conectado**.
+
 ## Copias de seguridad
 
 - **Postgres** (Speakers, Flows, tokens, registro): en Railway, la base →

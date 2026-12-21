@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
-import { AckMsg, CasaToCloud, parseJson, type EndpointSpec, type HelloMsg } from "@loro/protocol";
+import { AckMsg, CasaToCloud, parseJson, type EndpointSpec, type HaRequestMsg, type HaResultMsg, type HelloMsg } from "@loro/protocol";
 import type { Db } from "./db/pool.ts";
 import type { EventLog } from "./eventlog.ts";
 
@@ -13,7 +13,7 @@ export const HEARTBEAT_MS = 15_000;
 export const ACK_TIMEOUT_MS = 5_000;
 
 export class BridgeError extends Error {
-  constructor(readonly code: "bridge-offline" | "ack-timeout" | "bridge-rejected", detail?: string) {
+  constructor(readonly code: "bridge-offline" | "ack-timeout" | "bridge-rejected" | "ha-not-configured" | "ha-error", detail?: string) {
     super(detail ?? code);
   }
 }
@@ -30,6 +30,7 @@ export class BridgeHub {
   private alive = false;
   private heartbeat?: NodeJS.Timeout;
   private waiters = new Map<string, Waiter>();
+  private haWaiters = new Map<string, { resolve: (r: HaResultMsg) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   connectedAt?: number;
 
   private endpoints: string[] = [];
@@ -52,6 +53,7 @@ export class BridgeHub {
       connectedAt: this.connectedAt ?? null,
       commissioned: this.hello?.commissioned ?? null,
       endpoints: this.endpoints,
+      ha: this.hello?.ha ?? false,
     };
   }
 
@@ -102,6 +104,11 @@ export class BridgeHub {
         w.reject(new BridgeError("bridge-offline", "el puente se desconectó antes de confirmar"));
         this.waiters.delete(id);
       }
+      for (const [id, w] of this.haWaiters) {
+        clearTimeout(w.timer);
+        w.reject(new BridgeError("bridge-offline", "el puente se desconectó antes de responder"));
+        this.haWaiters.delete(id);
+      }
     });
 
     clearInterval(this.heartbeat);
@@ -139,6 +146,14 @@ export class BridgeHub {
       this.persist();
       return;
     }
+    if (msg.type === "ha-result") {
+      const h = this.haWaiters.get(msg.id);
+      if (!h) return;
+      this.haWaiters.delete(msg.id);
+      clearTimeout(h.timer);
+      h.resolve(msg);
+      return;
+    }
     const w = this.waiters.get(msg.id);
     if (!w) return; // ack tardío o duplicado: se ignora
     this.waiters.delete(msg.id);
@@ -167,6 +182,35 @@ export class BridgeHub {
         timer,
       });
       ws.send(JSON.stringify({ type: "activate", id, endpoint, expiresAt: sentAt + ttlMs, sentAt }));
+    });
+  }
+
+  /** Pedido a Home Assistant a través de loro-casa. Devuelve el resultado o falla con un error claro. */
+  ha(req: Omit<HaRequestMsg, "type" | "id" | "expiresAt">, timeoutMs = 10_000): Promise<unknown> {
+    const ws = this.socket;
+    if (!ws || !this.hello || ws.readyState !== ws.OPEN) {
+      return Promise.reject(new BridgeError("bridge-offline", "loro-casa no está conectado"));
+    }
+    if (!this.hello.ha) {
+      return Promise.reject(new BridgeError("ha-not-configured", "loro-casa no tiene Home Assistant configurado (LORO_HA_URL y LORO_HA_TOKEN)"));
+    }
+    const id = randomUUID();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.haWaiters.delete(id);
+        reject(new BridgeError("ack-timeout", "loro-casa no respondió a tiempo el pedido a Home Assistant"));
+      }, timeoutMs);
+      this.haWaiters.set(id, {
+        resolve: (r) => {
+          if (r.ok) return resolve(r.result);
+          reject(r.error === "not-configured"
+            ? new BridgeError("ha-not-configured", "loro-casa no tiene Home Assistant configurado")
+            : new BridgeError("ha-error", r.error ?? "error de Home Assistant"));
+        },
+        reject,
+        timer,
+      });
+      ws.send(JSON.stringify({ type: "ha", id, expiresAt: Date.now() + timeoutMs, ...req }));
     });
   }
 

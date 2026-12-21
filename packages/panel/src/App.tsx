@@ -15,6 +15,7 @@ import { Assistant } from "./pages/Assistant";
 import { Schedules } from "./pages/Schedules";
 import { History } from "./pages/History";
 import { Connect } from "./pages/Connect";
+import { HomeAssistant } from "./pages/HomeAssistant";
 import { NavIcon } from "./icons";
 import { BridgeDot } from "./ui";
 
@@ -26,7 +27,7 @@ export interface Meta {
 
 const NAV: Array<{ section?: string; items: Array<[string, string, string]> }> = [
   { items: [["/", "Inicio", "home"]] },
-  { section: "Dispositivos", items: [["/speakers", "Speakers", "speaker"], ["/triggers", "Routine Triggers", "trigger"], ["/asistente", "Asistente", "assistant"]] },
+  { section: "Dispositivos", items: [["/speakers", "Speakers", "speaker"], ["/triggers", "Routine Triggers", "trigger"], ["/asistente", "Asistente", "assistant"], ["/home-assistant", "Home Assistant", "house"]] },
   { section: "Automatización", items: [["/flows", "Flows", "flow"], ["/horarios", "Horarios", "clock"], ["/variables", "Variables", "variable"], ["/historial", "Historial", "history"], ["/registro", "Registro", "log"]] },
   { section: "Conexión", items: [["/conectar", "Conectar", "link"], ["/tokens", "Tokens", "token"], ["/playground", "Playground", "play"], ["/guia", "Guía de rutinas", "guide"]] },
 ];
@@ -49,7 +50,7 @@ export function App() {
   else
     page = ({
       "/": <Home />, "/speakers": <Speakers voices={meta.voices} />, "/triggers": <Triggers />, "/flows": <Flows />,
-      "/registro": <Log />, "/variables": <Variables />, "/tokens": <Tokens />, "/playground": <Playground />, "/guia": <Guide />, "/asistente": <Assistant />, "/horarios": <Schedules />, "/historial": <History />, "/conectar": <Connect />,
+      "/registro": <Log />, "/variables": <Variables />, "/tokens": <Tokens />, "/playground": <Playground />, "/guia": <Guide />, "/asistente": <Assistant />, "/horarios": <Schedules />, "/historial": <History />, "/conectar": <Connect />, "/home-assistant": <HomeAssistant />,
     } as Record<string, React.ReactNode>)[path] ?? <p>Página inexistente. <Link to="/">Volver al inicio</Link></p>;
 
   const active = (to: string) => (to === "/" ? path === "/" : path.startsWith(to));

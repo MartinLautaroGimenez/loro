@@ -9,6 +9,7 @@ import { api, fmtAgo } from "../api";
 import type { Meta } from "../App";
 import { Link, navigate } from "../router";
 import { StatusPill, useAction, useLoad } from "../ui";
+import { EntityPicker, SERVICES, domainOf } from "../ha";
 
 type Data = Record<string, unknown> & { runStatus?: string; runError?: string };
 type FNode = Node<Data>;
@@ -29,6 +30,8 @@ const TYPES: NodeType[] = [
   { type: "audio", label: "Sonido", hint: "Timbre, campana o MP3", group: "Parlante", color: "#7a5cc7", defaults: { speaker: "", sound: DEFAULT_SOUND } },
   { type: "question", label: "Preguntar", hint: "Respuesta sí o no", group: "Parlante", color: "#2c6e9b", defaults: { speaker: "", text: "", timeoutSeconds: 60 } },
   { type: "routine_trigger", label: "Rutina", hint: "Ejecutar una rutina de Alexa", group: "Casa", color: "#d9a933", defaults: { trigger: "" } },
+  { type: "ha_call", label: "Home Assistant", hint: "Prender, apagar, abrir…", group: "Casa", color: "#2b8fb3", defaults: { entity: "", service: "turn_on" } },
+  { type: "ha_state", label: "Estado de HA", hint: "Leer una entidad", group: "Casa", color: "#4f7fa8", defaults: { entity: "", saveAs: "estado" } },
   { type: "wait", label: "Esperar", hint: "Pausa de unos segundos", group: "Lógica", color: "#6b7d72", defaults: { seconds: 5 } },
   { type: "condition", label: "Condición", hint: "Seguir por un camino u otro", group: "Lógica", color: "#c8443f", defaults: { left: "", op: "eq", right: "" } },
   { type: "set_variable", label: "Variable", hint: "Guardar un valor", group: "Lógica", color: "#3d5246", defaults: { name: "", value: "", scope: "run" } },
@@ -51,6 +54,8 @@ function Icon({ type, size = 18 }: { type: string; size?: number }) {
     wait: <><circle {...p} cx="10" cy="10" r="7" /><path {...p} d="M10 6v4l3 2" /></>,
     condition: <><path {...p} d="M4 10h5l3-4h4M12 14h4M9 10l3 4" /></>,
     set_variable: <><path {...p} d="M7 4c-2 0-2 2-2 3s-1 3-2 3c1 0 2 2 2 3s0 3 2 3M13 4c2 0 2 2 2 3s1 3 2 3c-1 0-2 2-2 3s0 3-2 3" /></>,
+    ha_call: <><path {...p} d="M3 10l7-6 7 6M5 8.5V16h10V8.5" /><path {...p} d="M10 9v3.5" /><path {...p} d="M8 10.2a2.6 2.6 0 1 0 4 0" /></>,
+    ha_state: <><path {...p} d="M3 10l7-6 7 6M5 8.5V16h10V8.5" /><circle {...p} cx="10" cy="12" r="1.6" /></>,
     web_request: <><circle {...p} cx="10" cy="10" r="7" /><path {...p} d="M3 10h14M10 3c2.5 2.5 2.5 11.5 0 14M10 3c-2.5 2.5-2.5 11.5 0 14" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">{paths[type] ?? null}</svg>;
@@ -71,6 +76,11 @@ function summary(type: string, d: Data, names: Record<string, string>): { title:
     case "wait": return { title: `${d.seconds} s` };
     case "set_variable": return { title: `${d.name || "?"} = ${d.value ?? ""}` };
     case "condition": return { title: `${d.left || "?"} ${d.op} ${d.right ?? ""}` };
+    case "ha_call": {
+      const sv = SERVICES[domainOf(String(d.entity ?? ""))]?.find(([k]) => k === d.service)?.[1] ?? (d.service ? String(d.service) : "Alternar");
+      return { title: d.entity ? String(d.entity) : "Elegí una entidad", sub: sv };
+    }
+    case "ha_state": return { title: d.entity ? String(d.entity) : "Elegí una entidad", sub: `→ {{${d.saveAs || "?"}.state}}` };
     case "web_request": return { title: `${d.method} ${String(d.url ?? "").replace(/^https?:\/\//, "")}` };
     default: return { title: "" };
   }
@@ -341,6 +351,11 @@ function NodeForm(props: {
           {[["eq", "es igual a"], ["neq", "es distinto de"], ["contains", "contiene"], ["gt", "es mayor que"], ["lt", "es menor que"], ["empty", "está vacío"], ["not_empty", "no está vacío"]]
             .map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
         {d.op !== "empty" && d.op !== "not_empty" && text("right", "Contra")}</>}
+      {node.type === "ha_call" && <HaCallForm d={d} patch={patch} text={text} />}
+      {node.type === "ha_state" && <>
+        <EntityPicker value={String(d.entity ?? "")} onChange={(v) => patch("entity", v)} hint="Cualquier entidad: sensores, puertas, personas, clima…" />
+        {text("saveAs", "Guardar en", "Ej. puerta → {{puerta.state}}, {{puerta.name}}, {{puerta.attributes.temperature}}")}
+        <p className="small muted">Después usá una Condición, por ejemplo «{`{{${d.saveAs || "puerta"}.state}}`}» es igual a «on». Si HA no responde, sale por «error».</p></>}
       {node.type === "web_request" && <>
         <label className="field">Método<select value={String(d.method ?? "GET")} onChange={(e) => patch("method", e.target.value)}>
           {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => <option key={m}>{m}</option>)}</select></label>
@@ -348,6 +363,27 @@ function NodeForm(props: {
         {d.method !== "GET" && text("body", "Cuerpo", undefined, true)}
         {text("saveAs", "Guardar respuesta en", "Ej. resp → {{resp.status}} y {{resp.body.campo}}")}
         {num("timeoutSeconds", "Tiempo límite (s)", 1, 15)}</>}
+    </>
+  );
+}
+
+/** Controlar una entidad de HA: servicio según el dominio y datos extra opcionales. */
+function HaCallForm({ d, patch, text }: { d: Data; patch: (k: string, v: unknown) => void; text: (k: string, label: string, hint?: string, area?: boolean) => React.ReactNode }) {
+  const entity = String(d.entity ?? "");
+  const opts = SERVICES[domainOf(entity)] ?? [];
+  const svc = String(d.service ?? "");
+  const custom = !!svc && !opts.some(([k]) => k === svc);
+  return (
+    <>
+      <EntityPicker value={entity} onChange={(v) => patch("entity", v)} domains={Object.keys(SERVICES)} hint="También acepta {{variables}}." />
+      <label className="field">Qué hace
+        <select value={custom ? "__otro" : svc} onChange={(e) => patch("service", e.target.value === "__otro" ? "" : e.target.value)}>
+          {opts.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          <option value="__otro">Otro servicio…</option>
+        </select></label>
+      {(custom || !opts.length) && text("service", "Servicio", "El nombre del servicio de HA, ej. set_percentage")}
+      {text("data", "Datos extra (JSON, opcional)", 'Ej. {"brightness_pct": 40} o {"temperature": 24}', true)}
+      <p className="small muted">Salidas: ok y error. Si no conectás «error» y HA falla, el Flow se corta.</p>
     </>
   );
 }

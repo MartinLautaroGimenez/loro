@@ -1,5 +1,6 @@
 import { CloudLink } from "./link.ts";
 import { startBridge } from "./matter.ts";
+import { DEFAULT_DOMAINS, HomeAssistant } from "./ha.ts";
 
 function env(name: string, fallback?: string): string {
   const v = process.env[name] ?? fallback;
@@ -22,6 +23,18 @@ const bridge = await startBridge({
   buttonPressMs: Number(env("LORO_BUTTON_PRESS_MS", "200")),
 }, () => link.refresh());
 
+// Home Assistant (opcional): URL local + token de larga duración, solo en este env.
+const haUrl = process.env.LORO_HA_URL?.trim();
+const haToken = process.env.LORO_HA_TOKEN?.trim();
+const ha = haUrl && haToken
+  ? new HomeAssistant({
+      url: haUrl,
+      token: haToken,
+      allowDomains: process.env.LORO_HA_DOMAINS ? process.env.LORO_HA_DOMAINS.split(",").map((d) => d.trim()).filter(Boolean) : DEFAULT_DOMAINS,
+    })
+  : undefined;
+console.log(JSON.stringify({ at: Date.now(), kind: "ha", configured: !!ha, url: ha ? haUrl : undefined, domains: ha ? [...ha.allow] : undefined }));
+
 const link: CloudLink = new CloudLink({
   url: cloudUrl,
   token: env("LORO_BRIDGE_TOKEN"),
@@ -29,6 +42,7 @@ const link: CloudLink = new CloudLink({
   activator: bridge,
   sync: (specs) => bridge.sync(specs),
   isCommissioned: () => bridge.isCommissioned(),
+  ha,
 });
 link.start();
 

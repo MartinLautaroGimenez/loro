@@ -11,6 +11,7 @@ import { migrate } from "../src/db/migrate.ts";
 import { createPool, type Db } from "../src/db/pool.ts";
 import { makePki, type TestPki } from "./certs.ts";
 import type { Asker } from "../src/alexa/gemini.ts";
+import type { HaRequestMsg } from "@loro/protocol";
 
 export const DB_URL = process.env.TEST_DATABASE_URL ?? "postgres://loro:loro@127.0.0.1:5432/loro_test";
 export const SKILL = "amzn1.ask.skill.test-0000";
@@ -57,7 +58,7 @@ export interface Env {
 
 export async function startEnv(
   schema: string,
-  opts: { activate?: (id: string) => Promise<number>; connect?: boolean; ackTimeoutMs?: number; rate?: { perTokenPerMin: number; burst: number }; gemini?: Asker } = {},
+  opts: { activate?: (id: string) => Promise<number>; connect?: boolean; ackTimeoutMs?: number; rate?: { perTokenPerMin: number; burst: number }; gemini?: Asker; ha?: { handle(msg: HaRequestMsg): Promise<unknown> } } = {},
 ): Promise<Env> {
   pki ??= makePki();
   pwHash ??= await hashPassword(PASSWORD);
@@ -82,6 +83,7 @@ export async function startEnv(
     activator: { activate: opts.activate ?? (async (id) => { activations.push(id); return Date.now(); }) },
     sync: async (specs) => { current = specs; return specs.map((s) => s.id); },
     isCommissioned: () => true,
+    ha: opts.ha,
     minBackoffMs: 30, maxBackoffMs: 100, log: () => {},
   });
   if (opts.connect !== false) {

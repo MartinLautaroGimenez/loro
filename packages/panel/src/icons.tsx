@@ -15,6 +15,7 @@ const PATHS: Record<string, React.ReactNode> = {
   assistant: <><path {...P} d="M4 4h12a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 14h-6l-4 3v-3H4a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 4 4z" /><path {...P} d="M7 9h0M10 9h0M13 9h0" /></>,
   clock: <><circle {...P} cx="10" cy="10" r="7.5" /><path {...P} d="M10 5.5V10l3 2" /></>,
   history: <><path {...P} d="M3.5 10a6.5 6.5 0 1 0 2-4.7" /><path {...P} d="M3 3.5v3h3M10 6.5V10l2.5 1.5" /></>,
+  house: <><path {...P} d="M3 10l7-6 7 6M5 8.5V16h10V8.5" /><path {...P} d="M8.5 16v-4h3v4" /></>,
   link: <><path {...P} d="M8.5 11.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-1 1" /><path {...P} d="M11.5 8.5a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l1-1" /></>,
   menu: <path {...P} d="M3 5h14M3 10h14M3 15h14" />,
   close: <path {...P} d="M5 5l10 10M15 5L5 15" />,

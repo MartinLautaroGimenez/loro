@@ -33,6 +33,7 @@ import { Assistant, type AssistantKeys, type AssistantSettings } from "./alexa/a
 import { registerV1 } from "./api/v1.ts";
 import { registerAdmin } from "./api/admin.ts";
 import type { Ctx } from "./context.ts";
+import { HomeAssistant } from "./services/homeassistant.ts";
 
 export interface AppConfig {
   db: Db;
@@ -66,7 +67,7 @@ export function buildApp(cfg: AppConfig) {
   const actions = new Actions(cfg.db, registry, bridge, flows);
   const scheduler = new Scheduler(cfg.db, flows, messages, log, cfg.schedulerMs ?? 15_000);
   const media = new Media(cfg.db);
-  const ctx: Ctx = { db: cfg.db, log, bridge, registry, messages, flows, assistant, actions, scheduler, media };
+  const ctx: Ctx = { db: cfg.db, log, bridge, registry, messages, flows, assistant, actions, scheduler, media, ha: new HomeAssistant(bridge) };
   const verifyAlexa = createAlexaVerifier({ skillId: cfg.skillId, ...cfg.verify });
   const skill = createSkillHandler(messages, flows, log, cfg.gemini || cfg.aiKeys?.openai || cfg.aiKeys?.gemini ? assistant : undefined, actions);
 

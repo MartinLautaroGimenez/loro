@@ -33,6 +33,7 @@ interface QuestionSession {
   loroChat?: Turn[];
   /** Acción esperando confirmación (sí/no). */
   loroAction?: string;
+  loroSaid?: string;
 }
 
 /**
@@ -72,7 +73,7 @@ export interface AssistantSource {
 export interface ActionSource {
   match(text: string): Promise<Action | undefined>;
   get(id: string): Promise<Action>;
-  run(a: Action, source: string): Promise<void>;
+  run(a: Action, source: string, said?: string): Promise<void>;
 }
 
 export function createSkillHandler(messages: Messages, flows: AnswerSink, log: EventLog, assistant?: AssistantSource, actions?: ActionSource) {
@@ -149,9 +150,9 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
             })
           : speakAndClose({ text: lead });
 
-      const runAction = async (a: Action) => {
+      const runAction = async (a: Action, said?: string) => {
         try {
-          await actions!.run(a, `alexa:${tag ?? "?"}`);
+          await actions!.run(a, `alexa:${tag ?? "?"}`, said);
           log.add("alexa.action", { device: tag, action: a.name, ok: true });
           return followUp("Listo.");
         } catch (e) {
@@ -163,7 +164,7 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
       if (attrs.loroAction && actions && (intent === "AMAZON.YesIntent" || intent === "AMAZON.NoIntent")) {
         if (intent === "AMAZON.NoIntent") return followUp("Bueno, no hago nada.");
         const a = await actions.get(attrs.loroAction).catch(() => undefined);
-        return a ? runAction(a) : followUp("Esa acción ya no existe.");
+        return a ? runAction(a, typeof attrs.loroSaid === "string" ? attrs.loroSaid : undefined) : followUp("Esa acción ya no existe.");
       }
 
       const isAsk = !!intent && intent in ASK_INTENTS;
@@ -175,13 +176,13 @@ export function createSkillHandler(messages: Messages, flows: AnswerSink, log: E
 
         const act = await actions?.match(question).catch(() => undefined);
         if (act) {
-          if (!act.confirm) return runAction(act);
+          if (!act.confirm) return runAction(act, question);
           log.add("alexa.action", { device: tag, action: act.name, asked: true });
           const ask = `¿${act.name.charAt(0).toUpperCase()}${act.name.slice(1)}?`;
           return speak([{ text: ask }], {
             keepOpen: true,
             reprompt: [{ text: `${ask} Decí sí o no.` }],
-            session: { ...chat(history), loroAction: act.id },
+            session: { ...chat(history), loroAction: act.id, loroSaid: question.slice(0, 200) },
           });
         }
         if (isAct || !gemini || !ai) {

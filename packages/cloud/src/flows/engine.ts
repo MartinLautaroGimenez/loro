@@ -23,6 +23,8 @@ import { MAX_STEPS, references, validateFlow, type FlowNode, type Graph } from "
 import { render, type Vars } from "./template.ts";
 import { safeFetch } from "./safefetch.ts";
 import { soundbankUrl } from "@loro/protocol/sounds";
+import { HaEntityId } from "@loro/protocol";
+import { HomeAssistant, serviceFor } from "../services/homeassistant.ts";
 
 export const RunVariables = z
   .record(z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,40}$/), z.union([z.string().max(1000), z.number(), z.boolean(), z.null()]))
@@ -60,6 +62,7 @@ export class FlowEngine {
   private active = 0;
   private polling = false;
   private stopped = true;
+  private ha: HomeAssistant;
 
   constructor(
     private db: Db,
@@ -68,7 +71,9 @@ export class FlowEngine {
     private registry: Registry,
     private log: EventLog,
     private opts = { pollMs: 500 },
-  ) {}
+  ) {
+    this.ha = new HomeAssistant(bridge);
+  }
 
   // ------------------------------------------------------------ definición
 
@@ -443,6 +448,40 @@ export class FlowEngine {
         }[node.data.op]();
         set(node.id, { status: "ok", detail: { result: ok } });
         run.cursor = follow(node.id, ok ? "true" : "false");
+        return;
+      }
+
+      case "ha_call":
+      case "ha_state": {
+        const globals = await this.globals();
+        const d = node.data;
+        try {
+          const entity = render(d.entity, vars, globals).trim();
+          if (!HaEntityId.safeParse(entity).success) throw new Error(`"${entity}" no es una entidad de Home Assistant (dominio.nombre)`);
+          if (node.type === "ha_state") {
+            const st = await this.ha.state(entity);
+            vars[node.data.saveAs] = { state: st.state, name: st.name ?? entity, attributes: st.attributes ?? {} };
+            set(node.id, { status: "ok", detail: { entity, state: st.state } });
+          } else {
+            const domain = entity.split(".")[0]!;
+            const service = node.data.service || serviceFor(domain);
+            let extra: Record<string, unknown> = {};
+            if (node.data.data?.trim()) {
+              const raw = render(node.data.data, vars, globals);
+              try { extra = JSON.parse(raw); } catch { throw new Error("los datos extra no son JSON válido"); }
+              if (!extra || typeof extra !== "object" || Array.isArray(extra)) throw new Error("los datos extra tienen que ser un objeto JSON");
+            }
+            const r = await this.ha.call(domain, service, { ...extra, entity_id: entity });
+            set(node.id, { status: "ok", detail: { entity, service: `${domain}.${service}`, changed: r.changed } });
+          }
+          run.cursor = follow(node.id, "ok");
+        } catch (e) {
+          const nxt = follow(node.id, "error");
+          if (!nxt) throw e;
+          set(node.id, { status: "error", error: (e as Error).message });
+          if (node.type === "ha_state") vars[node.data.saveAs] = { state: "", error: (e as Error).message };
+          run.cursor = nxt;
+        }
         return;
       }
 

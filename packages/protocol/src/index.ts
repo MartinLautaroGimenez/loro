@@ -1,8 +1,8 @@
 /**
  * Mensajes entre loro-cloud y loro-casa por el WebSocket /bridge.
  *
- *   casa -> nube: hello (al conectar), ack (uno por activate)
- *   nube -> casa: sync (lista completa de endpoints), activate
+ *   casa -> nube: hello (al conectar), ack (uno por activate), ha-result (uno por ha)
+ *   nube -> casa: sync (lista completa de endpoints), activate, ha (pedido a Home Assistant)
  *
  * Los endpoints se identifican con un id estable ("spk-…" / "trg-…") que
  * loro-casa usa como id del endpoint Matter, así Alexa los conserva entre
@@ -42,7 +42,37 @@ export const ActivateMsg = z.object({
 });
 export type ActivateMsg = z.infer<typeof ActivateMsg>;
 
-export const CloudToCasa = z.discriminatedUnion("type", [SyncMsg, ActivateMsg]);
+/** Id de entidad de Home Assistant: "dominio.objeto". */
+export const HaEntityId = z.string().regex(/^[a-z0-9_]+\.[a-z0-9_]+$/).max(120);
+export const HaName = z.string().regex(/^[a-z0-9_]{1,64}$/);
+
+/**
+ * Pedido a Home Assistant: loro-casa lo hace contra la API REST local de HA.
+ * Solo estas operaciones; la casa además limita los dominios que se pueden controlar.
+ */
+export const HaRequestMsg = z.object({
+  type: z.literal("ha"),
+  id: z.string().min(8).max(64),
+  expiresAt: z.number().int().positive(),
+  op: z.enum(["status", "states", "state", "call"]),
+  entity: HaEntityId.optional(),
+  domain: HaName.optional(),
+  service: HaName.optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
+});
+export type HaRequestMsg = z.infer<typeof HaRequestMsg>;
+
+/** Estado reducido de una entidad (lo que la nube necesita). */
+export const HaState = z.object({
+  entity_id: z.string(),
+  state: z.string(),
+  name: z.string().optional(),
+  attributes: z.record(z.string(), z.unknown()).optional(),
+  last_changed: z.string().optional(),
+});
+export type HaState = z.infer<typeof HaState>;
+
+export const CloudToCasa = z.discriminatedUnion("type", [SyncMsg, ActivateMsg, HaRequestMsg]);
 export type CloudToCasa = z.infer<typeof CloudToCasa>;
 
 export const HelloMsg = z.object({
@@ -50,6 +80,8 @@ export const HelloMsg = z.object({
   protocol: z.literal(PROTOCOL_VERSION),
   endpoints: z.array(EndpointId),
   commissioned: z.boolean(),
+  /** La casa tiene Home Assistant configurado (versiones viejas no lo mandan). */
+  ha: z.boolean().optional(),
 });
 export type HelloMsg = z.infer<typeof HelloMsg>;
 
@@ -70,7 +102,17 @@ export const AckMsg = z.object({
 });
 export type AckMsg = z.infer<typeof AckMsg>;
 
-export const CasaToCloud = z.discriminatedUnion("type", [HelloMsg, SyncedMsg, AckMsg]);
+export const HaResultMsg = z.object({
+  type: z.literal("ha-result"),
+  id: z.string(),
+  ok: z.boolean(),
+  /** Código corto: "not-configured" | "expired" | "domain-not-allowed" | "http-401" | "unreachable" … */
+  error: z.string().max(300).optional(),
+  result: z.unknown().optional(),
+});
+export type HaResultMsg = z.infer<typeof HaResultMsg>;
+
+export const CasaToCloud = z.discriminatedUnion("type", [HelloMsg, SyncedMsg, AckMsg, HaResultMsg]);
 export type CasaToCloud = z.infer<typeof CasaToCloud>;
 
 export function parseJson<T>(schema: z.ZodType<T>, raw: string): T | undefined {

@@ -6,7 +6,7 @@
  *   repiten el ack original sin volver a disparar.
  */
 import WebSocket from "ws";
-import { CloudToCasa, PROTOCOL_VERSION, parseJson, type AckMsg, type ActivateMsg, type EndpointSpec } from "@loro/protocol";
+import { CloudToCasa, PROTOCOL_VERSION, parseJson, type AckMsg, type ActivateMsg, type EndpointSpec, type HaRequestMsg, type HaResultMsg } from "@loro/protocol";
 import type { Activator } from "./matter.ts";
 
 export interface LinkOptions {
@@ -18,6 +18,8 @@ export interface LinkOptions {
   /** Aplica la lista completa de endpoints que manda la nube. */
   sync?: (specs: EndpointSpec[]) => Promise<string[]>;
   isCommissioned: () => boolean;
+  /** Home Assistant local (opcional). */
+  ha?: { handle(msg: HaRequestMsg): Promise<unknown> };
   watchdogMs?: number;
   minBackoffMs?: number;
   maxBackoffMs?: number;
@@ -35,7 +37,7 @@ export class CloudLink {
   private retryTimer?: NodeJS.Timeout;
   /** id -> ack ya enviado (o en curso), para responder duplicados sin redisparar. */
   private seen = new Map<string, Promise<AckMsg>>();
-  readonly opts: Required<Omit<LinkOptions, "log" | "sync">> & Pick<LinkOptions, "log" | "sync">;
+  readonly opts: Required<Omit<LinkOptions, "log" | "sync" | "ha">> & Pick<LinkOptions, "log" | "sync" | "ha">;
 
   constructor(opts: LinkOptions) {
     this.opts = { watchdogMs: 45_000, minBackoffMs: 1_000, maxBackoffMs: 30_000, now: Date.now, ...opts };
@@ -73,6 +75,7 @@ export class CloudLink {
         protocol: PROTOCOL_VERSION,
         endpoints: this.opts.endpoints(),
         commissioned: this.opts.isCommissioned(),
+        ha: !!this.opts.ha,
       }),
     );
   }
@@ -137,6 +140,11 @@ export class CloudLink {
       }
       return;
     }
+    if (msg.type === "ha") {
+      const res = await this.handleHa(msg);
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(res));
+      return;
+    }
     const existing = this.seen.get(msg.id);
     if (existing) {
       this.log("event.duplicate", { id: msg.id });
@@ -149,6 +157,20 @@ export class CloudLink {
     if (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.keys().next().value!);
     const ack = await result;
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(ack));
+  }
+
+  private async handleHa(msg: HaRequestMsg): Promise<HaResultMsg> {
+    if (!this.opts.ha) return { type: "ha-result", id: msg.id, ok: false, error: "not-configured" };
+    if (msg.expiresAt <= this.opts.now()) return { type: "ha-result", id: msg.id, ok: false, error: "expired" };
+    try {
+      const result = await this.opts.ha.handle(msg);
+      if (msg.op === "call") this.log("ha.call", { domain: msg.domain, service: msg.service, entity: msg.data?.entity_id });
+      return { type: "ha-result", id: msg.id, ok: true, result };
+    } catch (e) {
+      const err = e as Error & { code?: string };
+      this.log("ha.failed", { op: msg.op, code: err.code, message: err.message });
+      return { type: "ha-result", id: msg.id, ok: false, error: err.message.slice(0, 300) };
+    }
   }
 
   private async handle(msg: ActivateMsg): Promise<AckMsg> {

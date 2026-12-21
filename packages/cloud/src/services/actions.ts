@@ -10,21 +10,27 @@ import type { BridgeHub } from "../bridge.ts";
 import type { FlowEngine } from "../flows/engine.ts";
 import type { Registry } from "./registry.ts";
 import { triggerEndpoint } from "./registry.ts";
+import { HaEntityId } from "@loro/protocol";
+import { HomeAssistant, verbIn } from "./homeassistant.ts";
 
 export const ActionInput = z.object({
   name: z.string().trim().min(1).max(60),
   phrases: z.array(z.string().trim().min(2).max(80)).min(1).max(10),
-  kind: z.enum(["trigger", "flow"]),
-  target: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/),
+  kind: z.enum(["trigger", "flow", "ha"]),
+  /** Slug del Trigger/Flow, o entidad de Home Assistant ("light.living"). */
+  target: z.string().max(120),
   confirm: z.boolean().default(true),
   enabled: z.boolean().default(true),
-}).strict();
+}).strict().superRefine((a, c) => {
+  const ok = a.kind === "ha" ? HaEntityId.safeParse(a.target).success : /^[a-z0-9][a-z0-9-]{1,40}$/.test(a.target);
+  if (!ok) c.addIssue({ code: "custom", path: ["target"], message: a.kind === "ha" ? "entidad de Home Assistant inválida (dominio.nombre)" : "slug inválido" });
+});
 
 export interface Action {
   id: string;
   name: string;
   phrases: string[];
-  kind: "trigger" | "flow";
+  kind: "trigger" | "flow" | "ha";
   target: string;
   confirm: boolean;
   enabled: boolean;
@@ -68,7 +74,11 @@ export function matchAction(text: string, actions: Action[]): Action | undefined
 }
 
 export class Actions {
-  constructor(private db: Db, private registry: Registry, private bridge: BridgeHub, private flows: FlowEngine) {}
+  private ha: HomeAssistant;
+
+  constructor(private db: Db, private registry: Registry, private bridge: BridgeHub, private flows: FlowEngine) {
+    this.ha = new HomeAssistant(bridge);
+  }
 
   async list(): Promise<Action[]> {
     return (await this.db.query<Action>(`SELECT * FROM actions ORDER BY name`)).rows;
@@ -82,7 +92,8 @@ export class Actions {
 
   private async checkTarget(kind: string, target: string) {
     if (kind === "trigger") await this.registry.trigger(target);
-    else await this.flows.getFlow(target);
+    else if (kind === "flow") await this.flows.getFlow(target);
+    // "ha": la entidad se valida al ejecutar (loro-casa puede estar desconectado al guardar).
   }
 
   async save(input: z.infer<typeof ActionInput>, id?: string): Promise<Action> {
@@ -110,7 +121,12 @@ export class Actions {
     return matchAction(text, await this.list());
   }
 
-  async run(a: Action, source: string): Promise<void> {
+  /** Ejecuta la acción. `said` es lo que se dijo: para HA, el verbo elige el servicio. */
+  async run(a: Action, source: string, said?: string): Promise<void> {
+    if (a.kind === "ha") {
+      await this.ha.turn(a.target, said ? verbIn(tokens(said)) : undefined);
+      return;
+    }
     if (a.kind === "trigger") {
       const t = await this.registry.trigger(a.target);
       await this.bridge.activate(triggerEndpoint(t.slug), 10_000);

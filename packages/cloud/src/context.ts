@@ -8,6 +8,7 @@ import type { EventLog } from "./eventlog.ts";
 import type { FlowEngine } from "./flows/engine.ts";
 import type { Messages } from "./services/messages.ts";
 import type { Registry } from "./services/registry.ts";
+import type { HomeAssistant } from "./services/homeassistant.ts";
 
 export interface Ctx {
   db: Db;
@@ -20,4 +21,5 @@ export interface Ctx {
   actions: Actions;
   scheduler: Scheduler;
   media: Media;
+  ha: HomeAssistant;
 }

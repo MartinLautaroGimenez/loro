@@ -86,8 +86,29 @@ export const WebRequestNode = z.object({
   }),
 });
 
+const VarName = z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,40}$/);
+/** Controlar una entidad de Home Assistant (vía loro-casa). Sin servicio: alterna. */
+export const HaCallNode = z.object({
+  ...base,
+  type: z.literal("ha_call"),
+  data: z.object({
+    /** "light.living" o una plantilla que dé eso. */
+    entity: Template.min(1).max(200),
+    service: z.string().regex(/^[a-z0-9_]{1,64}$/).optional(),
+    /** Datos extra en JSON (plantilla), por ejemplo {"brightness_pct": 40}. */
+    data: Template.optional(),
+  }),
+});
+/** Leer el estado de una entidad y guardarlo en una variable: {{var.state}}, {{var.attributes.x}}. */
+export const HaStateNode = z.object({
+  ...base,
+  type: z.literal("ha_state"),
+  data: z.object({ entity: Template.min(1).max(200), saveAs: VarName }),
+});
+
 export const FlowNode = z.discriminatedUnion("type", [
   StartNode, SpeechNode, AudioNode, RoutineTriggerNode, WaitNode, SetVariableNode, QuestionNode, ConditionNode, WebRequestNode,
+  HaCallNode, HaStateNode,
 ]);
 export type FlowNode = z.infer<typeof FlowNode>;
 export type NodeType = FlowNode["type"];
@@ -103,6 +124,8 @@ export const HANDLES: Record<NodeType, string[]> = {
   question: ["si", "no", "sin_respuesta"],
   condition: ["true", "false"],
   web_request: ["ok", "error"],
+  ha_call: ["ok", "error"],
+  ha_state: ["ok", "error"],
 };
 
 export const FlowEdge = z.object({

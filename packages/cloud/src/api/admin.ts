@@ -18,6 +18,8 @@ import { ActionInput } from "../services/actions.ts";
 import { ScheduleInput } from "../services/scheduler.ts";
 import { nextRun } from "../services/clock.ts";
 import { GeminiError } from "../alexa/gemini.ts";
+import { HaEntityId } from "@loro/protocol";
+import { serviceFor } from "../services/homeassistant.ts";
 
 const MODEL_FILE = new URL("../../../../docs/alexa-modelo-interaccion.json", import.meta.url);
 
@@ -308,6 +310,28 @@ export function registerAdmin(
       if (!rows[0]) throw new HttpError(404, "not-found", "El anuncio no existe");
       const m = await ctx.messages.announce(rows[0].slug, rows[0].parts, { force: true });
       return { ok: true, messageId: m.id };
+    });
+
+    // ---- Home Assistant (vía loro-casa)
+    r.get("/admin/api/ha", async () => ctx.ha.status());
+    r.get<{ Querystring: { refresh?: string } }>("/admin/api/ha/entities", async (req) => ({
+      entities: await ctx.ha.entities(req.query.refresh === "1"),
+    }));
+    r.get<{ Params: { entity: string } }>("/admin/api/ha/state/:entity", async (req) => {
+      const entity = parse(HaEntityId, req.params.entity);
+      return ctx.ha.state(entity);
+    });
+    r.post("/admin/api/ha/call", async (req) => {
+      const b = parse(z.object({
+        entity: HaEntityId,
+        service: z.string().regex(/^[a-z0-9_]{1,64}$/).optional(),
+        data: z.record(z.string(), z.unknown()).optional(),
+      }).strict(), req.body);
+      const domain = b.entity.split(".")[0]!;
+      const service = b.service ?? serviceFor(domain);
+      const res = await ctx.ha.call(domain, service, { ...(b.data ?? {}), entity_id: b.entity });
+      ctx.log.add("ha.call", { entity: b.entity, service: `${domain}.${service}`, source: "panel" });
+      return { ok: true, service: `${domain}.${service}`, ...res };
     });
 
     // ---- audios propios (convertidos al formato de Alexa)

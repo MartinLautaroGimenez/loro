@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { SOUND_CATEGORIES, soundPreviewUrl } from "@loro/protocol/sounds";
 import { api, fmtAgo } from "../api";
 import { Modal, useAction, useLoad } from "../ui";
+import { EntityPicker, SERVICES } from "../ha";
 
 interface Settings {
   enabled: boolean;
@@ -290,7 +291,7 @@ function UsageCard() {
   );
 }
 
-interface ActionRow { id: string; name: string; phrases: string[]; kind: "trigger" | "flow"; target: string; confirm: boolean; enabled: boolean }
+export interface ActionRow { id: string; name: string; phrases: string[]; kind: "trigger" | "flow" | "ha"; target: string; confirm: boolean; enabled: boolean }
 
 function ActionsCard() {
   const { data, reload } = useLoad<{ actions: ActionRow[] }>("/admin/api/actions");
@@ -302,7 +303,7 @@ function ActionsCard() {
   const act = useAction();
   const list = data?.actions ?? [];
   const targetName = (a: ActionRow) =>
-    (a.kind === "trigger" ? trig.data?.triggers : flows.data?.flows)?.find((x) => x.slug === a.target)?.name ?? a.target;
+    a.kind === "ha" ? a.target : (a.kind === "trigger" ? trig.data?.triggers : flows.data?.flows)?.find((x) => x.slug === a.target)?.name ?? a.target;
   return (
     <div className="card" style={{ marginTop: 16 }}>
       <div className="spread">
@@ -324,7 +325,7 @@ function ActionsCard() {
                 <tr key={a.id} style={a.enabled ? undefined : { opacity: 0.55 }}>
                   <td><b>{a.name}</b>{a.confirm && <div className="small muted">pide confirmación</div>}</td>
                   <td className="small">{a.phrases.map((p) => <span key={p} className="pill" style={{ margin: "0 4px 4px 0" }}>{p}</span>)}</td>
-                  <td className="small">{a.kind === "trigger" ? "Trigger" : "Flow"} <b>{targetName(a)}</b></td>
+                  <td className="small">{a.kind === "trigger" ? "Trigger" : a.kind === "ha" ? "Home Assistant" : "Flow"} <b className={a.kind === "ha" ? "mono" : ""}>{targetName(a)}</b></td>
                   <td className="actions">
                     <button className="btn small" onClick={() => setEdit(a)}>Editar</button>
                     <button className="btn small danger" onClick={() => confirm(`¿Borrar "${a.name}"?`) &&
@@ -353,19 +354,20 @@ function ActionsCard() {
   );
 }
 
-function ActionForm({ action, triggers, flows, onClose, onSaved }: {
-  action?: ActionRow; triggers: Array<{ slug: string; name: string }>; flows: Array<{ slug: string; name: string }>;
+export function ActionForm({ action, initial, triggers, flows, onClose, onSaved }: {
+  action?: ActionRow; initial?: Partial<ActionRow>; triggers: Array<{ slug: string; name: string }>; flows: Array<{ slug: string; name: string }>;
   onClose: () => void; onSaved: () => void;
 }) {
-  const [name, setName] = useState(action?.name ?? "");
-  const [phrases, setPhrases] = useState(action?.phrases.join("\n") ?? "");
-  const [kind, setKind] = useState<"trigger" | "flow">(action?.kind ?? "trigger");
-  const [target, setTarget] = useState(action?.target ?? "");
-  const [confirmIt, setConfirmIt] = useState(action?.confirm ?? true);
+  const init = action ?? initial;
+  const [name, setName] = useState(init?.name ?? "");
+  const [phrases, setPhrases] = useState(init?.phrases?.join("\n") ?? "");
+  const [kind, setKind] = useState<ActionRow["kind"]>(init?.kind ?? "trigger");
+  const [target, setTarget] = useState(init?.target ?? "");
+  const [confirmIt, setConfirmIt] = useState(init?.confirm ?? true);
   const [enabled, setEnabled] = useState(action?.enabled ?? true);
   const act = useAction();
   const options = kind === "trigger" ? triggers : flows;
-  const sel = target && options.some((o) => o.slug === target) ? target : options[0]?.slug ?? "";
+  const sel = kind === "ha" ? target : target && options.some((o) => o.slug === target) ? target : options[0]?.slug ?? "";
   return (
     <Modal title={action ? `Editar ${action.name}` : "Nueva acción"} onClose={onClose}>
       {act.banner}
@@ -383,14 +385,18 @@ function ActionForm({ action, triggers, flows, onClose, onSaved }: {
           <textarea rows={3} value={phrases} onChange={(e) => setPhrases(e.target.value)} required placeholder={"prender luz patio\nencender luces del fondo"} /></label>
         <div className="grid two">
           <label className="field">Hace
-            <select value={kind} onChange={(e) => setKind(e.target.value as "trigger" | "flow")}>
-              <option value="trigger">Routine Trigger</option><option value="flow">Flow</option>
+            <select value={kind} onChange={(e) => { setKind(e.target.value as ActionRow["kind"]); setTarget(""); }}>
+              <option value="trigger">Routine Trigger</option><option value="flow">Flow</option><option value="ha">Home Assistant</option>
             </select></label>
-          <label className="field">{kind === "trigger" ? "Trigger" : "Flow"}
+          {kind === "ha" ? <EntityPicker value={target} onChange={setTarget} domains={Object.keys(SERVICES)} />
+            : <label className="field">{kind === "trigger" ? "Trigger" : "Flow"}
             <select value={sel} onChange={(e) => setTarget(e.target.value)} required>
               {options.map((o) => <option key={o.slug} value={o.slug}>{o.name}</option>)}
-            </select></label>
+            </select></label>}
         </div>
+        {kind === "ha" && <p className="small muted" style={{ marginTop: 0 }}>
+          El verbo que digas decide qué hace: «prendé» / «activá» / «abrí» la prenden o abren, «apagá» / «cerrá» la apagan o cierran.
+          Sin verbo, alterna. Ej.: «Alexa, pedile a mi loro que apague {name || "la luz del living"}».</p>}
         <label className="check"><input type="checkbox" checked={confirmIt} onChange={(e) => setConfirmIt(e.target.checked)} /> Pedir confirmación antes ("¿…?" → sí / no)
           <small className="muted">Recomendado para cosas que no querés que pasen por error (portón, alarma).</small></label>
         <label className="check"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Activa</label>
